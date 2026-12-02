@@ -119,12 +119,24 @@
         "isVerifyCard": false,
         "cardTransactionMode": "pay"
       }
+    },
+    {
+      "payload": "eyJvcmRlciI6IHsiYW1vdW50IjogMCwgImN1cnJlbmN5IjogIkVVUiIsICJvcmRlcklkIjogInYyIiwgInR5cGUiOiAib25lVGltZSJ9LCAiY2FyZFRyYW5zYWN0aW9uTW9kZSI6ICJWRVJJRllfQ0FSRCJ9",
+      "expected": {
+        "amount": 0,
+        "currency": "EUR",
+        "externalOrderId": "v2",
+        "isRecurring": false,
+        "isVerifyCard": true,
+        "cardTransactionMode": "VERIFY_CARD"
+      }
     }
   ],
   "errorCodes": [
     { "code": "NETWORK_ERROR", "message": "Network failed" },
     { "code": "SESSION_ERROR", "message": "Missing session" },
     { "code": "PAYMENT_ERROR", "message": "Declined" },
+    { "code": "CUSTOMER_DETAILS_INVALID", "message": "Customer details are incomplete" },
     { "code": "THREE_DS_ERROR", "message": "3DS failed" },
     { "code": "POLL_TIMEOUT", "message": "Timed out" },
     { "code": "INVALID_PUBLIC_KEY", "message": "Bad key" },

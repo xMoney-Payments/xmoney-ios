@@ -242,7 +242,7 @@ package final class PaymentSession {
 
     private func finish(_ result: EngineResult, didAuthorize: Bool) {
         isProcessing = false
-        if result.status == .complete {
+        if result.status == .complete || result.status == .processing {
             clearPersonalDetails()
         }
         if OrderConsumption.shouldConsume(status: result.status, didAuthorize: didAuthorize) {

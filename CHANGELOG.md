@@ -6,14 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
-## [2.0.0] - 2026-11-26
+## [1.2.0] - 2026-12-02
 
 ### Breaking changes
 
 - The appearance type is now `PaymentConfig.Appearance` (it was `AppearanceConfig`). `colors`, `colorsLight`, `colorsDark`, `shapes`, `primaryButton`, `font.scale`, `options.style`, and `updateStyle` are removed.
 - The save-card checkbox starts unchecked. Shoppers opt in.
-- `PaymentConfig.paymentMethods.crypto` and `PaymentConfig.customerDetails` are new configuration. `PaymentError.invalidCustomerDetails` has its own code, `CUSTOMER_DETAILS_INVALID` (it was `PAYMENT_ERROR`).
+- `PaymentConfig.paymentMethods.crypto` and `PaymentConfig.customerDetails` are new configuration. `PaymentError` has a new `.customerDetailsInvalid` case with its own code, `CUSTOMER_DETAILS_INVALID`. Add it to any exhaustive `switch` over `PaymentError`, and match on the case or the code rather than `== .invalidCustomerDetails`, which does not cover every message.
 - Card, saved-card, and crypto Pay stay blocked until the details are valid when `customerDetails.card` is on.
+- New `PaymentResult.processing(Transaction)` case. Add it to any exhaustive `switch` over `PaymentResult`.
 
 ### Migration
 
@@ -25,6 +26,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - An empty appearance is the built-in light and dark themes. Overrides are painted as sent; a debug build logs a contrast problem and does not change the color.
 - If you relied on the save-card checkbox starting checked, tell shoppers to tick it. Nothing is saved unless they do.
 - Match on `error.code == "CUSTOMER_DETAILS_INVALID"` (or `PaymentError.invalidCustomerDetails`) instead of `PAYMENT_ERROR` for missing or invalid shopper details. The order is not consumed by that error, so the shopper can correct the details and pay again.
+- Handle `.processing(Transaction)`: the shopper's crypto transfer is on-chain and waiting for confirmation. The order is consumed. Do not offer a retry; poll the transaction from your backend (or wait for the webhook) for the final result.
 - To offer crypto, enable `paymentMethods.crypto` and handle the results described under "Crypto results" below.
 
 ### Changed
@@ -32,28 +34,28 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Appearance is now `PaymentConfig.Appearance`: `brandColor`, `accentColor`, `backgroundColor`, `neutralTint`, `overrides`, `typography.fontFamily`, `borders.width`, `shape` (`corners`, `pillButtons`), and `colorScheme`. The methods container radius defaults to 24.
 - The save-card checkbox starts unchecked.
 - The `/fields` request retries once after a short pause. When it still fails, the sheet loads instead of failing: Apple Pay stays usable, card, saved-card, and crypto Pay are disabled, and an inline message says so.
-- Local validation errors (`CUSTOMER_DETAILS_INVALID`, or a request field that cannot be encoded) no longer consume the order.
+- Local validation errors (`CUSTOMER_DETAILS_INVALID`, a request field that cannot be encoded, or crypto refused for the order) no longer consume the order.
 - The phone field accepts an international number from autofill or paste (`+40 722 123 456`). The country picker follows the number and the field keeps the national digits.
 - Phone country codes for `UM`, `VA`, and `EH` use the plain calling code. The phone country the shopper picked travels with the details, so `FI`/`AX` and `NO`/`SJ` validate against the same country the form used. Italian, San Marino, and Vatican numbers keep their leading 0.
-- Apple Pay contacts: country codes are uppercased, phone numbers are normalized to E.164, and the details go through the same validation as the card form. A bad contact is shown inside the Apple Pay sheet.
+- Apple Pay contacts: country codes are uppercased and phone numbers are normalized to E.164 when the country is known. Only missing required fields block the payment, and they are reported inside the Apple Pay sheet (contact fields as contact errors, address fields as billing-address errors).
 - Text fields on the details page are length-limited (name 100, email 254, address, city, and postal code 255).
-- Entered shopper details are cleared after a completed payment and when the sheet closes.
-- The details page can be dismissed with the sheet; the draft is kept.
-- Logs use `.debug` or stay behind `HTTPClient.isDebugLoggingEnabled`. Transaction ids and error descriptions are private. Response redaction also covers `customerData`, `state`, and `identifier`.
+- Entered shopper details are cleared after a completed or processing payment and when the sheet closes. Dismissing only the details page keeps the draft.
+- Debug logs use `.debug` or stay behind `HTTPClient.isDebugLoggingEnabled`. The remaining error logs carry only the method, status, and error domain. Transaction ids and error descriptions are private. Response redaction also covers `customerData`, `state`, and `identifier`.
 
 ### Added
 
 - `PaymentConfig.customerDetails` collects shopper details for card and Apple Pay. The field list comes from the account, or from `fields` when set. `defaultValues` prefills the card form. A new order rechecks an open details page. Apple Pay requests the matching contact fields. A missing required field fails with `PaymentError.invalidCustomerDetails`. Embedded `PaymentElement` shows the page in place and reports the new height through `onContentSizeChange`.
-- `PaymentConfig.paymentMethods.crypto`. Off unless enabled. Continue opens the hosted Stripe page. See "Crypto results".
-- A confirmation dialog when the shopper closes the crypto page ("Leave the crypto payment?"), in all six locales. Card 3DS still closes without one.
+- `PaymentConfig.paymentMethods.crypto`. Off unless enabled. Continue opens the hosted crypto page. See "Crypto results".
+- `PaymentResult.processing(Transaction)`. When a crypto payment is on-chain and waiting for confirmation, the SDK returns this instead of `.canceled` or a failure. The order is consumed.
+- `Transaction.cryptoTransactionStatus` (`TransactionCryptoStatus?`): `requiresPaymentMethod`, `requiresConfirmation`, `requiresAction`, `processing`, `succeeded`, `canceled`. `nil` when the API omits it or sends an unknown value.
 - `threeds.openWallet.*` copy: the crypto page asks "Open your wallet app?" instead of "Open your bank app?".
 
 ### Crypto results
 
-- Stripe keeps the shopper on its page until the payment is final, which takes about 30 seconds to 5 minutes. The Stripe webhook is the source of truth for the result.
-- If the shopper closes the page, the SDK checks the payment once (about 4 seconds after Close, 30 seconds after a wallet app took over) and then reports `canceled`. A `canceled` result can still settle later when the shopper had already started the transfer from their wallet. Confirm the order from your backend, not from the SDK result alone.
-- iOS cannot intercept the Safari close button, so the SDK shows a "Leave the crypto payment?" dialog right after it. "Back to payment" reopens the same page. "Close" ends the flow as before.
-- Crypto is offered only for purchase orders in auth-and-capture mode. Verify-card and recurring orders hide the option, because the backend rejects them.
+- The hosted page keeps the shopper until the payment is final, which takes about 30 seconds to 5 minutes. The payment webhook is the source of truth for the result.
+- If the shopper closes the page, the SDK checks the payment (about 4 seconds after Close, 30 seconds after a wallet app took over). If `cryptoTransactionStatus` is `processing` or `succeeded` and the transaction is not final yet, the result is `.processing(Transaction)`; otherwise it is `canceled`. A `canceled` result can still settle later when the shopper had already started the transfer from their wallet. Confirm the order from your backend, not from the SDK result alone.
+- If waiting for the result times out or the status request fails while the transfer is `processing`, the result is `.processing` too, not a failure.
+- Crypto is offered only for purchase orders in auth-and-capture mode. Verify-card, recurring, and auth-only orders hide the option, because the backend rejects them. A direct crypto confirm for another order is refused without consuming the order.
 
 ### Fixed
 

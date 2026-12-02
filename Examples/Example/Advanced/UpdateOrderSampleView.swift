@@ -4,7 +4,8 @@ import XMoneyCore
 import XMoneyPaymentElement
 
 private let amountStepMinor: Int64 = 500
-private let amountMinMinor: Int64 = 500
+/// €4.99, so a €5 step from 4.99 / 9.99 / 14.99 never snaps up to a round €5.00.
+private let amountMinMinor: Int64 = 499
 
 /**
  * Update the bound order without unmounting Payment Element.

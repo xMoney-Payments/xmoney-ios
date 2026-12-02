@@ -201,6 +201,14 @@ struct ExampleResultPanel: View {
             return (successTitle, "Your payment went through.", "checkmark", ExampleColors.purple, ExampleColors.purple.opacity(0.12))
         case .failed:
             return (failureTitle, "Something went wrong. You can try again.", "xmark", ExampleColors.error, ExampleColors.error.opacity(0.12))
+        case .processing:
+            return (
+                "Payment processing",
+                "Your transfer is being confirmed. Your server polls for the final result.",
+                "minus",
+                ExampleColors.purple,
+                ExampleColors.purple.opacity(0.12)
+            )
         case .canceled:
             return (
                 canceledTitle,
@@ -222,6 +230,9 @@ struct ExampleResultPanel: View {
                 .joined(separator: " ")
             var rows: [(String, String)] = []
             rows.append(("Status", (tx.status?.isEmpty == false ? tx.status! : "Complete")))
+            if let crypto = tx.cryptoTransactionStatus {
+                rows.append(("Crypto status", crypto.rawValue))
+            }
             if let amount = formatAmount(tx.amount, tx.currencyKey, fallbackAmount) {
                 rows.append(("Amount", amount))
             }
@@ -250,6 +261,17 @@ struct ExampleResultPanel: View {
                 ("Error code", error.code),
                 ("Message", error.merchantMessage()),
             ]
+        case let .processing(tx):
+            var rows: [(String, String)] = [("Status", "Processing")]
+            if let crypto = tx.cryptoTransactionStatus {
+                rows.append(("Crypto status", crypto.rawValue))
+            }
+            if let amount = formatAmount(tx.amount, tx.currencyKey, fallbackAmount) {
+                rows.append(("Amount", amount))
+            }
+            if let id = tx.id, !id.isEmpty { rows.append(("Transaction", id)) }
+            rows.append(("Message", "Poll the transaction for the final result."))
+            return rows
         case .canceled:
             return [
                 ("Status", "Canceled"),

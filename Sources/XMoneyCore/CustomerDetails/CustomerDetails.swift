@@ -104,7 +104,7 @@ package struct CustomerDetails: Equatable, Sendable {
     /// Billing wins for name and address. Shipping wins for email and phone.
     /// Given and family names are joined, then split again on the first space.
     /// Country codes are uppercased. The phone is normalized to E.164, with the shipping or billing country as the
-    /// default region for national numbers. A phone that cannot be placed in a country is kept as given and fails validation.
+    /// default region for national numbers. A phone that cannot be placed in a country is sent as given: wallet contacts are only checked for missing fields.
     /// A known region becomes its canonical name. Anything else is kept raw.
     package static func mergingWallet(billing: WalletContactParts?, shipping: WalletContactParts?) -> CustomerDetails? {
         guard billing != nil || shipping != nil else { return nil }

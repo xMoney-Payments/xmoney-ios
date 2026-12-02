@@ -7,11 +7,13 @@ import UIKit
 package final class ThreeDSBankHandoffViewController: UIViewController {
     package var onCancel: (() -> Void)?
     private let locale: String
+    private let isCrypto: Bool
 
     /// UIKit reads the presentation style when `present` is called, so it is set here, not in `viewDidLoad`.
     /// Full screen and modal: a swipe would close the screen without `onCancel`.
-    package init(locale: String) {
+    package init(locale: String, isCrypto: Bool = false) {
         self.locale = locale
+        self.isCrypto = isCrypto
         super.init(nibName: nil, bundle: nil)
         modalPresentationStyle = .fullScreen
         isModalInPresentation = true
@@ -25,13 +27,13 @@ package final class ThreeDSBankHandoffViewController: UIViewController {
         view.backgroundColor = .systemBackground
 
         let titleLabel = UILabel()
-        titleLabel.text = Strings.text("threeds.bankHandoff.title", locale: locale)
+        titleLabel.text = Strings.text(isCrypto ? "threeds.walletHandoff.title" : "threeds.bankHandoff.title", locale: locale)
         titleLabel.font = .preferredFont(forTextStyle: .title2)
         titleLabel.textAlignment = .center
         titleLabel.numberOfLines = 0
 
         let messageLabel = UILabel()
-        messageLabel.text = Strings.text("threeds.bankHandoff.message", locale: locale)
+        messageLabel.text = Strings.text(isCrypto ? "threeds.walletHandoff.message" : "threeds.bankHandoff.message", locale: locale)
         messageLabel.font = .preferredFont(forTextStyle: .body)
         messageLabel.textColor = .secondaryLabel
         messageLabel.textAlignment = .center

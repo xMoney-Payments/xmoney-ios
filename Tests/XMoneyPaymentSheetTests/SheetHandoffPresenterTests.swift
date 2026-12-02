@@ -8,7 +8,7 @@ final class SheetHandoffPresenterTests: XCTestCase {
         let presenter = SheetHandoffPresenter(inner: inner, handler: nil)
         let url = URL(string: "https://acs.example/challenge")!
 
-        let end = await presenter.presentThreeDS(url: url)
+        let end = await presenter.presentThreeDS(url: url, isCrypto: false)
 
         XCTAssertEqual(end, .closedByPoll)
         XCTAssertEqual(inner.presentedURLs, [url])
@@ -19,7 +19,7 @@ final class SheetHandoffPresenterTests: XCTestCase {
         let inner = RecordingPresenter()
         let presenter = SheetHandoffPresenter(inner: inner, handler: nil)
         let task = Task { @MainActor in
-            await presenter.presentThreeDS(url: URL(string: "https://acs.example/challenge")!)
+            await presenter.presentThreeDS(url: URL(string: "https://acs.example/challenge")!, isCrypto: false)
         }
         task.cancel()
 
@@ -42,7 +42,7 @@ private final class RecordingPresenter: ThreeDSPresenter {
     private(set) var presentedURLs: [URL] = []
     private(set) var dismissCount = 0
 
-    func presentThreeDS(url: URL) async -> ThreeDSChallengeEnd {
+    func presentThreeDS(url: URL, isCrypto: Bool) async -> ThreeDSChallengeEnd {
         presentedURLs.append(url)
         return .closedByPoll
     }

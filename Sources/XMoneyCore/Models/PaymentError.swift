@@ -77,6 +77,9 @@ public enum PaymentError: Error, Equatable, LocalizedError {
             return true
         case let .network(message):
             return message.hasPrefix(Self.invalidMultipartFieldPrefix)
+        case let .payment(message):
+            // Crypto is refused before anything is sent, so the order stays usable.
+            return message == Self.cryptoNotEnabled
         default:
             return false
         }

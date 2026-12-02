@@ -154,8 +154,9 @@ package final class ApplePayHandler: NSObject, PKPaymentAuthorizationControllerD
         return (billing, shipping)
     }
 
-    /// PassKit errors for contact fields that fail the same validation as the card form.
-    /// `PKPaymentRequest.paymentContactInvalidError` keeps the sheet open on the offending field.
+    /// PassKit errors for required contact fields that are missing. Formats are not checked here.
+    /// Name, email, and phone use the contact error. The postal address was requested as a billing field, so its
+    /// errors use the billing-address error. Both keep the sheet open on the offending field.
     package static func contactErrors(
         for details: CustomerDetails?,
         collects: Bool,
@@ -163,23 +164,40 @@ package final class ApplePayHandler: NSObject, PKPaymentAuthorizationControllerD
         locale: String
     ) -> [Error] {
         guard collects else { return [] }
-        let errors = CustomerDetailsResolver.validationErrors(for: details, visibility: visibility)
+        let errors = CustomerDetailsResolver.missingFieldErrors(for: details, visibility: visibility)
         var result: [Error] = []
-        var seen = Set<PKContactField>()
+        var seen = Set<String>()
         for field in PersonalDetailsField.allCases {
             guard let error = errors[field] else { continue }
-            let contactField: PKContactField
+            let message = error.localizedMessage(locale: locale)
             switch field {
-            case .fullName: contactField = .name
-            case .email: contactField = .emailAddress
-            case .phone, .phoneCountry: contactField = .phoneNumber
-            case .country, .region, .address, .city, .postalCode: contactField = .postalAddress
+            case .fullName, .email, .phone, .phoneCountry:
+                let contactField: PKContactField
+                switch field {
+                case .fullName: contactField = .name
+                case .email: contactField = .emailAddress
+                default: contactField = .phoneNumber
+                }
+                guard seen.insert(contactField.rawValue).inserted else { continue }
+                result.append(PKPaymentRequest.paymentContactInvalidError(
+                    withContactField: contactField,
+                    localizedDescription: message
+                ))
+            case .country, .region, .address, .city, .postalCode:
+                let key: String
+                switch field {
+                case .address: key = CNPostalAddressStreetKey
+                case .city: key = CNPostalAddressCityKey
+                case .postalCode: key = CNPostalAddressPostalCodeKey
+                case .region: key = CNPostalAddressStateKey
+                default: key = CNPostalAddressCountryKey
+                }
+                guard seen.insert(key).inserted else { continue }
+                result.append(PKPaymentRequest.paymentBillingAddressInvalidError(
+                    withKey: key,
+                    localizedDescription: message
+                ))
             }
-            guard seen.insert(contactField).inserted else { continue }
-            result.append(PKPaymentRequest.paymentContactInvalidError(
-                withContactField: contactField,
-                localizedDescription: error.localizedMessage(locale: locale)
-            ))
         }
         return result
     }

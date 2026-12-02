@@ -107,15 +107,35 @@ package enum CustomerDetailsResolver {
         return values
     }
 
-    /// Errors for details that came from somewhere other than the form, such as Apple Pay contacts.
-    /// Empty when the details satisfy the visible fields. Nil details fail when any field is required.
-    package static func validationErrors(
+    /// Errors for required details that are missing entirely, such as an Apple Pay contact without an email.
+    /// Presence only: wallet contacts hold whatever the shopper stored, so phone, postal, and region formats are not
+    /// checked, and the region is not required because wallets often leave it empty.
+    package static func missingFieldErrors(
         for details: CustomerDetails?,
         visibility: CustomerDetailsVisibility
     ) -> [PersonalDetailsField: PersonalDetailsFieldError] {
         guard visibility.isActive else { return [:] }
-        let values = details.map { formValues(from: $0, visibility: visibility) } ?? PersonalDetailsValues()
-        return CustomerDetailsValidator.validate(values, visibility: visibility)
+        var errors: [PersonalDetailsField: PersonalDetailsFieldError] = [:]
+        if visibility.showFullName, text(details?.fullName).isEmpty {
+            errors[.fullName] = PersonalDetailsFieldError(code: "fullNameRequired")
+        }
+        if visibility.showEmail, text(details?.email).isEmpty {
+            errors[.email] = PersonalDetailsFieldError(code: "emailRequired")
+        }
+        if visibility.showPhone, text(details?.phone).isEmpty {
+            errors[.phone] = PersonalDetailsFieldError(code: "phoneRequired")
+        }
+        if visibility.showAddressSection {
+            let country = text(details?.country).uppercased()
+            if country.isEmpty { errors[.country] = PersonalDetailsFieldError(code: "countryRequired") }
+            if text(details?.address).isEmpty { errors[.address] = PersonalDetailsFieldError(code: "addressRequired") }
+            if text(details?.city).isEmpty { errors[.city] = PersonalDetailsFieldError(code: "cityRequired") }
+            let format = AddressFormats.format(countryCode: country)
+            if format.showPostal, text(details?.postalCode).isEmpty {
+                errors[.postalCode] = PersonalDetailsFieldError(code: format.postalRequiredError)
+            }
+        }
+        return errors
     }
 
     /// Splits an E.164 number (`+40722123456`) into a phone country and national digits.

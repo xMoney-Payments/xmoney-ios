@@ -2,28 +2,9 @@ import Foundation
 import OSLog
 
 package protocol ThreeDSPresenter: AnyObject {
-    func presentThreeDS(url: URL) async -> ThreeDSChallengeEnd
-    /// `isCrypto` asks for a close confirmation, because closing the page does not stop a transfer the shopper started.
-    /// Conformers implement one of the two presentation methods. Each default forwards to the other.
+    /// `isCrypto` selects the wallet wording instead of the bank wording for the external-app prompts.
     func presentThreeDS(url: URL, isCrypto: Bool) async -> ThreeDSChallengeEnd
-    /// The engine calls this one. A POST challenge carries form fields that Safari cannot send, so presenters that
-    /// own a window override it. The default opens `challenge.url` through `presentThreeDS(url:isCrypto:)`.
-    func presentThreeDS(challenge: ThreeDSChallenge, isCrypto: Bool) async -> ThreeDSChallengeEnd
     func dismissThreeDS()
-}
-
-extension ThreeDSPresenter {
-    package func presentThreeDS(url: URL) async -> ThreeDSChallengeEnd {
-        await presentThreeDS(url: url, isCrypto: false)
-    }
-
-    package func presentThreeDS(url: URL, isCrypto: Bool) async -> ThreeDSChallengeEnd {
-        await presentThreeDS(url: url)
-    }
-
-    package func presentThreeDS(challenge: ThreeDSChallenge, isCrypto: Bool) async -> ThreeDSChallengeEnd {
-        await presentThreeDS(url: challenge.url, isCrypto: isCrypto)
-    }
 }
 
 package struct SheetState {
@@ -73,13 +54,13 @@ package struct SheetState {
     }
 
     /// Crypto is offered when the site enables it and the order is one the backend accepts for crypto.
-    /// Verify-card and recurring orders are rejected, so the option is hidden for them.
+    /// Verify-card, recurring, and auth-only orders are rejected, so the option is hidden for them.
     package var isCryptoAvailable: Bool {
         Self.cryptoSupported(site: cryptoEnabled, orderInfo: orderInfo) && !fieldsUnavailable
     }
 
     package static func cryptoSupported(site cryptoEnabled: Bool, orderInfo: OrderPayloadInfo) -> Bool {
-        cryptoEnabled && !orderInfo.isVerifyCard && !orderInfo.isRecurring
+        cryptoEnabled && !orderInfo.isVerifyCard && !orderInfo.isRecurring && !orderInfo.isAuthOnly
     }
 
     package func withSavedCards(_ cards: [SavedCard]) -> SheetState {
@@ -342,7 +323,7 @@ package final class PaymentEngine {
         customerDetails: CustomerDetails? = nil
     ) async throws -> EngineResult {
         if configuration.customerDetails.applePay, customerDetailsVisibility.isActive,
-           !CustomerDetailsResolver.validationErrors(for: customerDetails, visibility: customerDetailsVisibility).isEmpty {
+           !CustomerDetailsResolver.missingFieldErrors(for: customerDetails, visibility: customerDetailsVisibility).isEmpty {
             throw PaymentError.invalidCustomerDetails
         }
         let fields = payment.walletFields(
@@ -504,7 +485,7 @@ package final class PaymentEngine {
             try await self.resolveByPolling(transactionId: transactionId)
         }
         let challengeTask = Task {
-            await presenter.presentThreeDS(challenge: challenge, isCrypto: isCrypto)
+            await presenter.presentThreeDS(url: challenge.url, isCrypto: isCrypto)
         }
 
         defer {
@@ -538,6 +519,14 @@ package final class PaymentEngine {
                     presenter.dismissThreeDS()
                     challengeTask.cancel()
                     group.cancelAll()
+                    // A crypto transfer can still be confirming when the poll gives up. Check once before failing.
+                    if isCrypto,
+                       let tx = await fetchTransactionBounded({
+                           try await self.transactions.getTransaction(id: transactionId, sessionToken: self.sessionToken)
+                       }),
+                       let result = cryptoFallbackResult(tx) {
+                        return result
+                    }
                     throw error
                 case .challengeFinished(let end):
                     switch threeDSChallengeFollowUp(end) {
@@ -563,12 +552,11 @@ package final class PaymentEngine {
                         presenter.dismissThreeDS()
                         challengeTask.cancel()
                         group.cancelAll()
-                        if let tx = try? await self.transactions.getTransaction(
-                            id: transactionId,
-                            sessionToken: self.sessionToken
-                        ), isTransactionComplete(tx) {
+                        if let tx = await fetchTransactionBounded({
+                            try await self.transactions.getTransaction(id: transactionId, sessionToken: self.sessionToken)
+                        }), let result = cryptoFallbackResult(tx) {
                             pollTask.cancel()
-                            return resultFromTransaction(tx)
+                            return result
                         }
                         pollTask.cancel()
                         throw PaymentError.threeDS(message)

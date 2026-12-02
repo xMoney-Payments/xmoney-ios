@@ -5,7 +5,7 @@ package enum OrderConsumption {
     /// Pre-authorize Apple Pay dismiss does not consume.
     package static func shouldConsume(status: EngineResult.Status, didAuthorize: Bool) -> Bool {
         switch status {
-        case .complete, .failed:
+        case .complete, .failed, .processing:
             return true
         case .canceled:
             return didAuthorize
@@ -19,6 +19,11 @@ package enum OrderConsumption {
                 return .failed(PaymentError.payment("Missing transaction").merchantFacing())
             }
             return .complete(transaction)
+        case .processing:
+            guard let transaction = result.transaction else {
+                return .failed(PaymentError.payment("Missing transaction").merchantFacing())
+            }
+            return .processing(transaction)
         case .canceled:
             return .canceled
         case .failed:

@@ -210,7 +210,7 @@ final class HTTPClient {
         guard !isPaymentSuccessCode(json["code"]) else { return }
         let keys = json.keys.sorted().joined(separator: ",")
         logger.error(
-            "payment-request http=\(statusCode) content-type=\(contentType ?? "", privacy: .public) missing code keys=\(keys, privacy: .public) path=\(Self.publicRequestPath(request), privacy: .public)"
+            "payment-request http=\(statusCode) content-type=\(contentType ?? "", privacy: .public) missing code keys=\(keys, privacy: .public) path=\(Self.publicRequestPath(request), privacy: .private)"
         )
         guard isDebugLoggingEnabled else { return }
         let detail = visibleHTMLText(responseBody) ?? failureSnippet(responseBody)
@@ -246,7 +246,7 @@ final class HTTPClient {
     private static func logTransportFailure(request: URLRequest, error: Error) {
         let ns = error as NSError
         logger.error(
-            "request failed \(request.httpMethod ?? "?", privacy: .public) \(Self.publicRequestPath(request), privacy: .public) domain=\(ns.domain, privacy: .public) code=\(ns.code)"
+            "request failed \(request.httpMethod ?? "?", privacy: .public) \(Self.publicRequestPath(request), privacy: .private) domain=\(ns.domain, privacy: .public) code=\(ns.code)"
         )
         guard isDebugLoggingEnabled else { return }
         logger.error("request failed detail \(error.localizedDescription, privacy: .private)")
@@ -259,7 +259,7 @@ final class HTTPClient {
         responseBody: Data
     ) {
         logger.error(
-            "request failed \(request.httpMethod ?? "?", privacy: .public) \(Self.publicRequestPath(request), privacy: .public) status=\(statusCode)"
+            "request failed \(request.httpMethod ?? "?", privacy: .public) \(Self.publicRequestPath(request), privacy: .private) status=\(statusCode)"
         )
         guard isDebugLoggingEnabled else { return }
         let snippet = failureSnippet(responseBody)

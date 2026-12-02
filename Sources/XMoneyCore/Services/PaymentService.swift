@@ -159,17 +159,12 @@ struct PaymentService {
         throw PaymentError.payment("Invalid payment result")
     }
 
-    /// GET parameters are folded into the URL. A POST gateway redirect keeps its form fields for the presenter.
-    /// The xMoney flow URL is always a GET page.
+    /// The challenge opens in `SFSafariViewController`, which can only load GET URLs.
     private func gatewayChallenge(_ data: ConfirmPaymentData) throws -> ThreeDSChallenge {
         guard let urlString = data.threeDSFlowUrl ?? data.redirectUrl,
               var components = URLComponents(string: urlString),
               components.scheme?.lowercased() == "https" else {
             throw PaymentError.threeDS("Missing 3DS URL")
-        }
-        if data.threeDSFlowUrl == nil, data.redirectFormMethod == "POST" {
-            guard let url = components.url else { throw PaymentError.threeDS("Missing 3DS URL") }
-            return ThreeDSChallenge(url: url, formMethod: "POST", formParams: data.redirectParams)
         }
         guard data.redirectFormMethod == "GET" else {
             throw PaymentError.threeDS("Unsupported 3DS redirect method")

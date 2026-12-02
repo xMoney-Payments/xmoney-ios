@@ -1,19 +1,12 @@
 import Foundation
 
-/// A 3DS or gateway redirect the shopper must complete.
-/// GET challenges carry their parameters in `url`. POST challenges keep them in `formParams`.
+/// A 3DS or gateway redirect the shopper must complete. Parameters are already folded into `url`.
 package struct ThreeDSChallenge: Equatable, Sendable {
     package let url: URL
-    package let formMethod: String
-    package let formParams: [String: String]
 
-    package init(url: URL, formMethod: String = "GET", formParams: [String: String] = [:]) {
+    package init(url: URL) {
         self.url = url
-        self.formMethod = formMethod.uppercased()
-        self.formParams = formParams
     }
-
-    package var isPost: Bool { formMethod == "POST" }
 }
 
 package enum PaymentSubmissionResult {
@@ -27,6 +20,8 @@ package struct EngineResult {
         case complete
         case failed
         case canceled
+        /// Crypto transfer is on-chain and awaiting confirmation. The merchant polls for the final result.
+        case processing
     }
 
     package let status: Status
@@ -60,4 +55,7 @@ public enum PaymentResult: Equatable, Sendable {
     case complete(Transaction)
     case failed(PaymentError)
     case canceled
+    /// The shopper left a crypto payment that is already on-chain. The order is consumed.
+    /// Poll the transaction from your backend for the final result.
+    case processing(Transaction)
 }

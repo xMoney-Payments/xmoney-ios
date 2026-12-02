@@ -29,36 +29,6 @@ package enum ThreeDSSessionOutcome {
     }
 }
 
-/// Decides when closing the challenge needs the shopper's confirmation.
-/// Card 3DS closes at once. A crypto transfer started in a wallet still settles after the page closes,
-/// and iOS cannot intercept the Safari close button, so the confirmation is shown after the fact.
-package enum ThreeDSCloseConfirmation {
-    package static func isRequired(isCrypto: Bool, programmaticDismiss: Bool) -> Bool {
-        isCrypto && !programmaticDismiss
-    }
-
-    package static func makeAlert(
-        locale: String,
-        onStay: @escaping () -> Void,
-        onClose: @escaping () -> Void
-    ) -> UIAlertController {
-        let alert = UIAlertController(
-            title: Strings.text("crypto.close.title", locale: locale),
-            message: Strings.text("crypto.close.message", locale: locale),
-            preferredStyle: .alert
-        )
-        alert.addAction(UIAlertAction(
-            title: Strings.text("crypto.close.stay", locale: locale),
-            style: .cancel
-        ) { _ in onStay() })
-        alert.addAction(UIAlertAction(
-            title: Strings.text("crypto.close.confirm", locale: locale),
-            style: .destructive
-        ) { _ in onClose() })
-        return alert
-    }
-}
-
 /// Hosts the 3DS redirect chain in an `SFSafariViewController`.
 ///
 /// The controller is presented full screen. Covering its view stops the page from loading.
@@ -70,9 +40,7 @@ package final class ThreeDSSafariController: NSObject, SFSafariViewControllerDel
     private let locale: String
     private let isCrypto: Bool
     private weak var host: UIViewController?
-    private var challengeURL: URL?
     private var safari: SFSafariViewController?
-    private var closeAlert: UIAlertController?
     private var handoffController: ThreeDSBankHandoffViewController?
     private var backgroundObserver: NSObjectProtocol?
     private var programmaticDismiss = false
@@ -107,7 +75,6 @@ package final class ThreeDSSafariController: NSObject, SFSafariViewControllerDel
                     }
                     self.didStart = true
                     self.host = host
-                    self.challengeURL = url
                     self.resume.arm(continuation)
                     if self.isProgrammaticDismiss() {
                         self.resume.resume(.closedByPoll)
@@ -139,8 +106,6 @@ package final class ThreeDSSafariController: NSObject, SFSafariViewControllerDel
             self.stopObservingBackground()
             Self.close(self.safari)
             self.safari = nil
-            self.closeAlert?.dismiss(animated: true)
-            self.closeAlert = nil
             self.handoffController?.dismiss(animated: true)
             self.handoffController = nil
         }
@@ -153,84 +118,12 @@ package final class ThreeDSSafariController: NSObject, SFSafariViewControllerDel
 
     package func safariViewControllerDidFinish(_ controller: SFSafariViewController) {
         if isBankHandoff() { return }
-        if ThreeDSCloseConfirmation.isRequired(isCrypto: isCrypto, programmaticDismiss: isProgrammaticDismiss()) {
-            safari = nil
-            confirmClose(afterFinishing: controller)
-            return
-        }
         stopObservingBackground()
         let end = ThreeDSSessionOutcome.resolve(
             programmaticDismiss: isProgrammaticDismiss(),
             backgrounded: isBackgrounded()
         )
         resume.resume(end)
-    }
-
-    /// Crypto only. Safari is already gone, so the dialog goes over the host and "Back to payment" opens the page again.
-    private func confirmClose(afterFinishing finished: UIViewController) {
-        let show = { [weak self] in
-            guard let self, !self.isProgrammaticDismiss(), self.closeAlert == nil else { return }
-            guard let host = self.host, host.view.window != nil, !host.isBeingDismissed else {
-                self.finishCryptoClose()
-                return
-            }
-            let alert = self.makeCloseAlert(onStay: { [weak self] in self?.reopenChallenge() })
-            self.closeAlert = alert
-            if !Self.present(alert, over: host) {
-                self.closeAlert = nil
-                self.finishCryptoClose()
-            }
-        }
-        let work = {
-            if let coordinator = (self.host ?? finished).transitionCoordinator {
-                coordinator.animate(alongsideTransition: nil) { _ in show() }
-            } else {
-                show()
-            }
-        }
-        if Thread.isMainThread {
-            work()
-        } else {
-            DispatchQueue.main.async(execute: work)
-        }
-    }
-
-    private func makeCloseAlert(onStay: @escaping () -> Void) -> UIAlertController {
-        ThreeDSCloseConfirmation.makeAlert(
-            locale: locale,
-            onStay: onStay,
-            onClose: { [weak self] in self?.finishCryptoClose() }
-        )
-    }
-
-    private func finishCryptoClose() {
-        closeAlert = nil
-        guard !isProgrammaticDismiss() else { return }
-        stopObservingBackground()
-        resume.resume(ThreeDSSessionOutcome.resolve(
-            programmaticDismiss: false,
-            bankHandoff: isBankHandoff(),
-            backgrounded: isBackgrounded()
-        ))
-    }
-
-    /// "Back to payment": the same page again, tracked as the current challenge so `dismiss()` still closes it.
-    private func reopenChallenge() {
-        closeAlert = nil
-        guard !isProgrammaticDismiss(), let url = challengeURL else { return }
-        guard let host, host.view.window != nil, !host.isBeingDismissed else {
-            finishCryptoClose()
-            return
-        }
-        let safari = SFSafariViewController(url: url)
-        safari.delegate = self
-        safari.dismissButtonStyle = .close
-        safari.modalPresentationStyle = .fullScreen
-        guard Self.present(safari, over: host) else {
-            finishCryptoClose()
-            return
-        }
-        self.safari = safari
     }
 
     /// HTTPS stays in this Safari controller.
@@ -328,7 +221,7 @@ package final class ThreeDSSafariController: NSObject, SFSafariViewControllerDel
         guard !isProgrammaticDismiss(), handoffController == nil else { return }
         setBankHandoff(true)
         stopObservingBackground()
-        let waiting = ThreeDSBankHandoffViewController(locale: locale)
+        let waiting = ThreeDSBankHandoffViewController(locale: locale, isCrypto: isCrypto)
         waiting.onCancel = { [weak self] in
             self?.cancelBankHandoff()
         }
@@ -350,29 +243,9 @@ package final class ThreeDSSafariController: NSObject, SFSafariViewControllerDel
     }
 
     private func cancelBankHandoff() {
-        guard ThreeDSCloseConfirmation.isRequired(isCrypto: isCrypto, programmaticDismiss: isProgrammaticDismiss()) else {
-            resume.resume(.userCanceled(bankHandoff: true))
-            handoffController?.dismiss(animated: true)
-            handoffController = nil
-            return
-        }
-        guard closeAlert == nil, let waiting = handoffController else { return }
-        // Staying keeps the waiting screen: the transfer is still in progress in the wallet.
-        let alert = ThreeDSCloseConfirmation.makeAlert(
-            locale: locale,
-            onStay: { [weak self] in self?.closeAlert = nil },
-            onClose: { [weak self] in
-                guard let self else { return }
-                self.closeAlert = nil
-                self.resume.resume(.userCanceled(bankHandoff: true))
-                self.handoffController?.dismiss(animated: true)
-                self.handoffController = nil
-            }
-        )
-        closeAlert = alert
-        if !Self.present(alert, over: waiting) {
-            closeAlert = nil
-        }
+        resume.resume(.userCanceled(bankHandoff: true))
+        handoffController?.dismiss(animated: true)
+        handoffController = nil
     }
 
     private func observeBackground() {

@@ -79,24 +79,51 @@ final class ApplePayContactMappingTests: XCTestCase {
         XCTAssertTrue(ApplePayHandler.contactErrors(for: details, collects: true, visibility: visibility, locale: "en").isEmpty)
     }
 
-    func testInvalidContactReturnsPassKitContactErrors() {
+    func testMissingRequiredFieldsReturnPassKitErrors() {
         let parts = WalletContactParts(
             firstName: "Ada",
             lastName: "Lovelace",
-            email: "not-an-email",
             line1: "1 Market St",
-            city: "San Francisco",
             state: "CA",
-            postalCode: "12",
+            postalCode: "94105",
             countryCode: "us"
         )
         let visibility = CustomerDetailsVisibility.resolve(fields: ["firstName", "email", "address", "city", "zipCode", "country", "state"])
         let details = CustomerDetails.mergingWallet(billing: parts, shipping: nil)
         let errors = ApplePayHandler.contactErrors(for: details, collects: true, visibility: visibility, locale: "en")
-        let fields = errors.compactMap { ($0 as NSError).userInfo[PKPaymentErrorKey.contactFieldUserInfoKey.rawValue] as? PKContactField }
-        XCTAssertTrue(fields.contains(.emailAddress))
-        XCTAssertTrue(fields.contains(.postalAddress))
-        XCTAssertEqual(Set(fields).count, fields.count)
+        let contactFields = errors.compactMap {
+            ($0 as NSError).userInfo[PKPaymentErrorKey.contactFieldUserInfoKey.rawValue] as? PKContactField
+        }
+        // The billing-address error is tagged with the postal-address contact field by PassKit.
+        XCTAssertEqual(contactFields, [.emailAddress, .postalAddress])
+        let addressKeys = errors.compactMap {
+            ($0 as NSError).userInfo[PKPaymentErrorKey.postalAddressUserInfoKey.rawValue] as? String
+        }
+        XCTAssertEqual(addressKeys, [CNPostalAddressCityKey])
         XCTAssertTrue(ApplePayHandler.contactErrors(for: details, collects: false, visibility: visibility, locale: "en").isEmpty)
+    }
+
+    func testNationalPhoneWithoutAddressIsNotBlocked() {
+        let parts = WalletContactParts(firstName: "Ada", email: "ada@example.com", phone: "(415) 555-1212")
+        let visibility = CustomerDetailsVisibility.resolve(fields: ["firstName", "email", "phone"])
+        let details = CustomerDetails.mergingWallet(billing: nil, shipping: parts)
+        XCTAssertEqual(details?.phone, "(415) 555-1212")
+        XCTAssertTrue(ApplePayHandler.contactErrors(for: details, collects: true, visibility: visibility, locale: "en").isEmpty)
+    }
+
+    func testUnlistedRegionNameIsNotBlocked() {
+        let parts = WalletContactParts(
+            firstName: "Aoife",
+            email: "aoife@example.com",
+            line1: "1 Main St",
+            city: "Dublin",
+            state: "Co. Dublin",
+            postalCode: "D01 F5P2",
+            countryCode: "ie"
+        )
+        let visibility = CustomerDetailsVisibility.resolve(fields: ["firstName", "email", "address", "city", "zipCode", "country", "state"])
+        let details = CustomerDetails.mergingWallet(billing: parts, shipping: nil)
+        XCTAssertEqual(details?.region, "Co. Dublin")
+        XCTAssertTrue(ApplePayHandler.contactErrors(for: details, collects: true, visibility: visibility, locale: "en").isEmpty)
     }
 }

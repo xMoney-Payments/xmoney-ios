@@ -26,12 +26,12 @@ Crypto is part of Payment Sheet and Payment Element. Turn it on with `paymentMet
 
 ## Installation
 
-Latest release: **`2.0.0`**
+Latest release: **`1.2.0`**
 
 ### Swift Package Manager
 
 ```swift
-.package(url: "https://github.com/xMoney-Payments/xmoney-ios.git", from: "2.0.0")
+.package(url: "https://github.com/xMoney-Payments/xmoney-ios.git", from: "1.2.0")
 ```
 
 Link `XMoneyPaymentSheet` for the drop-in (includes Element + Apple Pay). Or pick surfaces: `XMoneyPaymentElement`, `XMoneyApplePay`.
@@ -47,6 +47,14 @@ pod 'XMoneyPaymentSheet' # default subspec: PaymentSheet
 CocoaPods compiles every subspec into one module. Always `import XMoneyPaymentSheet`.
 
 Put only a **publishable** `publicKey` (`pk_test_…` / `pk_live_…`) in the app. Create orders on **your server**. Never ship a secret API key.
+
+## Upgrading from 1.1
+
+1.2.0 changes the public API. The migration steps are in [CHANGELOG.md](CHANGELOG.md).
+
+- `PaymentConfig.Appearance` replaces `AppearanceConfig`. `colors`, `shapes`, `primaryButton`, `font.scale`, `options.style`, and `updateStyle` are removed.
+- `PaymentResult` has a new `.processing(Transaction)` case, and `PaymentError` has `.customerDetailsInvalid` (`CUSTOMER_DETAILS_INVALID`). Add both to exhaustive `switch` statements.
+- The save-card checkbox starts unchecked. Nothing is saved unless the shopper ticks it.
 
 ## Checkout flow
 
@@ -71,6 +79,7 @@ Every surface delivers the same type:
 switch result {
 case .complete(let transaction): // paid
 case .failed(let error):         // error.code / error.message
+case .processing(let transaction): // crypto transfer on-chain, awaiting confirmation; order consumed
 case .canceled:                  // user dismissed; no error payload
 }
 ```
@@ -134,6 +143,8 @@ Order checksums are **one-shot**. After a consumed result the bound order cannot
 | ------------------------------------------------- | --------------- | -------------------------------------------- |
 | `.complete`                                       | Yes             | New `PaymentIntent` for another payment      |
 | `.failed`                                         | Yes             | New `PaymentIntent`                          |
+| `.failed` before anything was sent (Payment Element and Apple Pay only: `CUSTOMER_DETAILS_INVALID`, crypto refused for the order, a field that cannot be encoded, which arrives as `NETWORK_ERROR`) | No | Check `isOrderConsumed`. If it is `false`, fix the input and pay again with the **same** intent. Payment Sheet does not return this result: it stays open and shows the error |
+| `.processing` (crypto, awaiting confirmation)     | Yes             | Poll the transaction from your backend; no retry |
 | `.canceled` **after** pay / 3DS started           | Yes             | New `PaymentIntent`                          |
 | Sheet closed **before** pay (header, drag, scrim) | No              | Present the **same** intent again            |
 | Apple Pay dismissed **before** authorization      | No              | Present / tap again with the **same** intent |
@@ -205,7 +216,7 @@ view.addSubview(element)
 try await element.prepare(intent: intent)
 ```
 
-After `.complete` / `.failed` / post-submit `.canceled`, hide the element (or prepare a new intent). Pre-pay cancel does not consume — keep it mounted.
+After `.complete` / `.processing` / post-submit `.canceled`, or a `.failed` that consumed the order (`isOrderConsumed`), hide the element (or prepare a new intent). Pre-pay cancel does not consume — keep it mounted.
 
 SwiftUI: `PaymentElementView(payment:intent:onEvent:)`.
 
@@ -339,11 +350,11 @@ paymentMethods: .init(
 )
 ```
 
-Continue opens the hosted Stripe page in an `SFSafariViewController` and polls to the same `PaymentResult`. It sends customer details when `customerDetails.card` is on. Closing the page after Continue has started consumes the order.
+Continue opens the hosted crypto page in an `SFSafariViewController` and polls to the same `PaymentResult`. It sends customer details when `customerDetails.card` is on. Closing the page after Continue has started consumes the order.
 
-Crypto is offered only for purchase orders in auth-and-capture mode. The option is hidden for verify-card and recurring orders, because the backend rejects crypto for them.
+Crypto is offered only for purchase orders in auth-and-capture mode. The option is hidden for verify-card, recurring, and auth-only orders, because the backend rejects crypto for them. A direct crypto confirm for such an order is refused without consuming it.
 
-**Crypto results** — Stripe keeps the shopper on its page until the payment is final, which takes about 30 seconds to 5 minutes. The Stripe webhook is the source of truth. If the shopper closes the page, the SDK checks the payment once (about 4 seconds after Close, 30 seconds after a wallet app took over) and then reports `canceled`. A `canceled` result can still settle later when the shopper had already started the transfer from their wallet, so confirm the order from your backend. iOS cannot intercept the Safari close button, so the SDK asks "Leave the crypto payment?" right after it: "Back to payment" reopens the page, "Close" ends the flow. Card 3DS closes without a dialog.
+**Crypto results** — The hosted page keeps the shopper until the payment is final, which takes about 30 seconds to 5 minutes. The payment webhook is the source of truth. If the shopper closes the page, the SDK checks the payment (about 4 seconds after Close, 30 seconds after a wallet app took over) and then reports `canceled`. If `Transaction.cryptoTransactionStatus` is `.processing` (or `.succeeded` before the transaction is final) at that check, or when waiting for the result times out or fails while the transfer is `.processing` (the shopper submitted the transfer on-chain and it is waiting for confirmation), the SDK reports `.processing(Transaction)` instead and consumes the order. The SDK stops there. Your backend polls the transaction (or waits for the webhook) for the final result. A `canceled` result can still settle later if the transfer started after the check, so confirm the order from your backend.
 
 ## Configuration
 
@@ -408,7 +419,7 @@ PaymentConfig(
 )
 ```
 
-Card, saved-card, and crypto Pay stay blocked until those fields are valid when `customerDetails.card` is on. If details still fail validation at submit, the payment fails with `CUSTOMER_DETAILS_INVALID` (`PaymentError.invalidCustomerDetails`) and the order is not consumed. A phone number pasted or autofilled with a `+` sets the country picker and keeps the national digits. Apple Pay contacts are checked the same way, and a bad contact is shown inside the Apple Pay sheet. An embedded `PaymentElement` shows the page in place and reports the new height through `onContentSizeChange`. Apple Pay requests the matching contact fields and sends them with the payment.
+Card, saved-card, and crypto Pay stay blocked until those fields are valid when `customerDetails.card` is on. If details still fail validation at submit, the payment fails with `CUSTOMER_DETAILS_INVALID` (`PaymentError.customerDetailsInvalid`) and the order is not consumed. Payment Sheet does not report this failure to you: it stays open and shows the message. A phone number pasted or autofilled with a `+` sets the country picker and keeps the national digits. Apple Pay contacts are only checked for missing required fields; a missing field is shown inside the Apple Pay sheet. An embedded `PaymentElement` shows the page in place and reports the new height through `onContentSizeChange`. Apple Pay requests the matching contact fields and sends them with the payment.
 
 ## Card holder verification
 

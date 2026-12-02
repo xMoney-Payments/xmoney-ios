@@ -2,10 +2,10 @@ import UIKit
 import XCTest
 @testable import XMoneyCore
 
-/// Phone, subdivision, postal-pattern, input-limit and crypto-gate rules added for the 2.0.0 review fixes.
+/// Phone, subdivision, postal-pattern, input-limit and crypto-gate rules added for the 1.2.0 review fixes.
 @MainActor
-final class ReviewFixesTests: XCTestCase {
-    // MARK: Crypto gate and close dialog
+final class SheetStateAndRegressionTests: XCTestCase {
+    // MARK: Crypto gate
 
     func testCryptoIsHiddenForVerifyCardAndRecurringOrders() {
         func info(verify: Bool = false, recurring: Bool = false) -> OrderPayloadInfo {
@@ -22,37 +22,21 @@ final class ReviewFixesTests: XCTestCase {
         XCTAssertFalse(SheetState.cryptoSupported(site: false, orderInfo: info()))
         XCTAssertFalse(SheetState.cryptoSupported(site: true, orderInfo: info(verify: true)))
         XCTAssertFalse(SheetState.cryptoSupported(site: true, orderInfo: info(recurring: true)))
+        XCTAssertFalse(SheetState.cryptoSupported(
+            site: true,
+            orderInfo: OrderPayloadInfo(
+                cardTransactionMode: "authOnly",
+                isVerifyCard: false,
+                amount: nil,
+                currency: nil,
+                externalOrderId: nil,
+                isRecurring: false
+            )
+        ))
+        XCTAssertTrue(PaymentError.payment(PaymentError.cryptoNotEnabled).isLocalValidationFailure)
     }
 
-    func testCloseConfirmationIsCryptoOnlyAndSkippedForProgrammaticDismiss() {
-        XCTAssertTrue(ThreeDSCloseConfirmation.isRequired(isCrypto: true, programmaticDismiss: false))
-        XCTAssertFalse(ThreeDSCloseConfirmation.isRequired(isCrypto: true, programmaticDismiss: true))
-        XCTAssertFalse(ThreeDSCloseConfirmation.isRequired(isCrypto: false, programmaticDismiss: false))
-        XCTAssertFalse(ThreeDSCloseConfirmation.isRequired(isCrypto: false, programmaticDismiss: true))
-    }
-
-    func testCloseConfirmationAlertIsLocalizedAndRunsTheChosenAction() throws {
-        var stayed = 0
-        var closed = 0
-        let alert = ThreeDSCloseConfirmation.makeAlert(locale: "ro-RO", onStay: { stayed += 1 }, onClose: { closed += 1 })
-        XCTAssertEqual(alert.title, Strings.text("crypto.close.title", locale: "ro"))
-        XCTAssertEqual(alert.message, Strings.text("crypto.close.message", locale: "ro"))
-        XCTAssertNotEqual(alert.title, Strings.text("crypto.close.title", locale: "en"))
-        XCTAssertEqual(alert.actions.map(\.title), [
-            Strings.text("crypto.close.stay", locale: "ro"),
-            Strings.text("crypto.close.confirm", locale: "ro"),
-        ])
-        XCTAssertEqual(alert.actions.map(\.style), [.cancel, .destructive])
-        XCTAssertEqual(stayed + closed, 0)
-    }
-
-    func testEnglishCryptoCloseCopy() {
-        XCTAssertEqual(Strings.text("crypto.close.title", locale: "en"), "Leave the crypto payment?")
-        XCTAssertEqual(Strings.text("crypto.close.stay", locale: "en"), "Back to payment")
-        XCTAssertEqual(Strings.text("crypto.close.confirm", locale: "en"), "Close")
-    }
-
-    func testCryptoControllerDismissRemovesTheCloseAlertWithoutResolvingAsCancel() async {
+    func testCryptoControllerDismissResolvesAsClosedByPoll() async {
         let host = UIViewController()
         let window = UIWindow(frame: UIScreen.main.bounds)
         window.rootViewController = host

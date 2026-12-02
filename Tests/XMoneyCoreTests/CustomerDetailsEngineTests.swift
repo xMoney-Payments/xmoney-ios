@@ -229,7 +229,7 @@ private final class RequestCounter: @unchecked Sendable {
 }
 
 private final class Presenter: ThreeDSPresenter {
-    func presentThreeDS(url: URL) async -> ThreeDSChallengeEnd { .userCanceled(bankHandoff: false) }
+    func presentThreeDS(url: URL, isCrypto: Bool) async -> ThreeDSChallengeEnd { .userCanceled(bankHandoff: false) }
     func dismissThreeDS() {}
 }
 

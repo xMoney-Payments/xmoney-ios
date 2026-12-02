@@ -76,10 +76,10 @@ func isCancellation(_ error: Error) -> Bool {
     return ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled
 }
 
-/// Complete/Failed always consume. Canceled consumes only after pay started (e.g. 3DS).
+/// Complete/Failed/Processing always consume. Canceled consumes only after pay started (e.g. 3DS).
 func orderConsumed(_ result: PaymentResult, didProcess: Bool) -> Bool {
     switch result {
-    case .complete, .failed: return true
+    case .complete, .failed, .processing: return true
     case .canceled: return didProcess
     }
 }

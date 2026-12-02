@@ -44,7 +44,7 @@ struct PlaygroundView: View {
     @State private var walletType = playgroundWalletTypeOptions[0]
     @State private var walletRadius: Double = 28
     @State private var mode: IntegrationMode = .paymentSheet
-    @State private var amountMinor = SAMPLE_AMOUNT_MINOR
+    @State private var amountMinor: Int64 = 499
 
     @State private var lastResult: PaymentResult?
     @State private var inlineConsumed = false
