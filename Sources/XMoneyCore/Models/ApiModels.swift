@@ -16,21 +16,25 @@ package struct SiteConfig {
     package let whitelabelPaymentForm: Bool
     package let checkNameWithoutSaveCard: Bool
     package let nameCheckValidationEnabled: Bool
+    package let cryptoEnabled: Bool
 
     package init(
         whitelabelPaymentForm: Bool = false,
         checkNameWithoutSaveCard: Bool = false,
-        nameCheckValidationEnabled: Bool = false
+        nameCheckValidationEnabled: Bool = false,
+        cryptoEnabled: Bool = false
     ) {
         self.whitelabelPaymentForm = whitelabelPaymentForm
         self.checkNameWithoutSaveCard = checkNameWithoutSaveCard
         self.nameCheckValidationEnabled = nameCheckValidationEnabled
+        self.cryptoEnabled = cryptoEnabled
     }
 
     package init(apiMap map: [String: Any]) {
         whitelabelPaymentForm = map["whitelabelPaymentForm"] as? Bool == true
         checkNameWithoutSaveCard = map["checkNameWithoutSaveCard"] as? Bool == true
         nameCheckValidationEnabled = map["nameCheckValidationEnabled"] as? Bool == true
+        cryptoEnabled = map["cryptoEnabled"] as? Bool == true
     }
 }
 
@@ -39,24 +43,29 @@ package struct ConfirmTransaction {
     package let status: String?
     package let responseStatus: String?
     package let redirectUrl: String?
+    package let threeDSFlowUrl: String?
 
     package init(
         transactionId: String?,
         status: String?,
         responseStatus: String?,
-        redirectUrl: String?
+        redirectUrl: String?,
+        threeDSFlowUrl: String? = nil
     ) {
         self.transactionId = transactionId
         self.status = status
         self.responseStatus = responseStatus
         self.redirectUrl = redirectUrl
+        self.threeDSFlowUrl = threeDSFlowUrl
     }
 
     package init(apiMap map: [String: Any]) {
         transactionId = APIMap.stringOrNumber(map["transactionId"])
         status = map["status"] as? String
         responseStatus = map["responseStatus"] as? String
-        redirectUrl = map["redirectUrl"] as? String
+        redirectUrl = APIMap.nonBlank(map["redirectUrl"])
+            ?? APIMap.nonBlank((map["redirect"] as? [String: Any])?["url"])
+        threeDSFlowUrl = APIMap.nonBlank(map["threeDSFlowUrl"])
     }
 }
 
@@ -102,7 +111,7 @@ package struct ConfirmPaymentData {
         let processing = orderRequest?["processing"] as? [String: Any]
         let redirectMap = map["redirect"] as? [String: Any]
         transaction = transactionMap.map { ConfirmTransaction(apiMap: $0) }
-        threeDSFlowUrl = map["threeDSFlowUrl"] as? String
+        threeDSFlowUrl = APIMap.nonBlank(map["threeDSFlowUrl"]) ?? APIMap.nonBlank(transactionMap?["threeDSFlowUrl"])
         result = map["result"] as? String
         orderRequestBackUrl = processing?["backUrl"] as? String
         transactionId = APIMap.stringOrNumber(map["transactionId"])

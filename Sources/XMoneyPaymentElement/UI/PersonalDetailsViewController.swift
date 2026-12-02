@@ -420,7 +420,8 @@ package final class PersonalDetailsViewController: UIViewController, UIAdaptiveP
             bounds: scrollView.bounds,
             contentSize: scrollView.contentSize,
             contentOffset: scrollView.contentOffset,
-            keyboardFrame: keyboardFrame
+            keyboardFrame: keyboardFrame,
+            contentInset: scrollView.adjustedContentInset
         ) else { return }
         UIView.animate(
             withDuration: duration,
@@ -601,6 +602,14 @@ package final class PersonalDetailsViewController: UIViewController, UIAdaptiveP
     }
 
     private func countryOptions(locale: String) -> [SelectionListOption] {
+        SelectionOptionCache.options(kind: "country", locale: locale) { Self.buildCountryOptions(locale: locale) }
+    }
+
+    private func phoneOptions(locale: String) -> [SelectionListOption] {
+        SelectionOptionCache.options(kind: "phone", locale: locale) { Self.buildPhoneOptions(locale: locale) }
+    }
+
+    private static func buildCountryOptions(locale: String) -> [SelectionListOption] {
         Countries.all.map { country in
             let name = Countries.localizedName(country, locale: locale)
             return SelectionListOption(
@@ -612,7 +621,7 @@ package final class PersonalDetailsViewController: UIViewController, UIAdaptiveP
         .sorted { $0.searchText.localizedCaseInsensitiveCompare($1.searchText) == .orderedAscending }
     }
 
-    private func phoneOptions(locale: String) -> [SelectionListOption] {
+    private static func buildPhoneOptions(locale: String) -> [SelectionListOption] {
         Countries.all.map { country in
             let name = Countries.localizedName(country, locale: locale)
             let flag = Countries.flagEmoji(code: country.code)
@@ -623,6 +632,27 @@ package final class PersonalDetailsViewController: UIViewController, UIAdaptiveP
             )
         }
         .sorted { $0.searchText.localizedCaseInsensitiveCompare($1.searchText) == .orderedAscending }
+    }
+}
+
+/// The sorted country and phone lists cost a full sort of localized names, so they are built once per locale.
+private enum SelectionOptionCache {
+    private static let lock = NSLock()
+    private static var cache: [String: [SelectionListOption]] = [:]
+
+    static func options(kind: String, locale: String, build: () -> [SelectionListOption]) -> [SelectionListOption] {
+        let key = "\(kind)|\(locale)"
+        lock.lock()
+        if let hit = cache[key] {
+            lock.unlock()
+            return hit
+        }
+        lock.unlock()
+        let built = build()
+        lock.lock()
+        cache[key] = built
+        lock.unlock()
+        return built
     }
 }
 

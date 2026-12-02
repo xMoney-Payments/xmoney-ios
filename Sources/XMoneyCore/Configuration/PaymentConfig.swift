@@ -101,7 +101,7 @@ public extension PaymentConfig {
     /// the server list and is not merged with it. ``defaultValues`` prefills the
     /// card form only. Card payments stay blocked until those fields are valid.
     /// Apple Pay asks the wallet for the same sections and sends whatever comes back.
-    public struct CustomerDetailsConfig: Equatable, Sendable {
+    struct CustomerDetailsConfig: Equatable, Sendable {
         public var card: Bool
         public var applePay: Bool
         /// Replaces `/inline-checkout/fields` when set. A flag left off is not collected.

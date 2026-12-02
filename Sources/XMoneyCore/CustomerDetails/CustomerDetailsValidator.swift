@@ -20,6 +20,32 @@ package struct PersonalDetailsFieldError: Equatable, Sendable {
     }
 }
 
+/// Longest text each personal-details input accepts. Keeps pasted or autofilled junk out of the payment request.
+package enum PersonalDetailsInputLimits {
+    package static func maxLength(for field: PersonalDetailsField) -> Int {
+        switch field {
+        case .fullName: return 100
+        case .email: return 254
+        case .phone: return 32
+        case .phoneCountry, .country, .region: return 255
+        case .address, .city, .postalCode: return 255
+        }
+    }
+
+    /// Whether replacing `range` of `current` with `replacement` stays within the field's limit.
+    package static func allows(
+        field: PersonalDetailsField,
+        current: String,
+        range: NSRange,
+        replacement: String
+    ) -> Bool {
+        let text = current as NSString
+        guard range.location != NSNotFound, range.location + range.length <= text.length else { return false }
+        let length = text.length - range.length + (replacement as NSString).length
+        return length <= maxLength(for: field)
+    }
+}
+
 package enum CustomerDetailsValidator {
     package static let contactOrder: [PersonalDetailsField] = [.fullName, .phoneCountry, .phone, .email]
 

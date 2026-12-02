@@ -59,4 +59,44 @@ final class ApplePayContactMappingTests: XCTestCase {
         XCTAssertTrue(off.billing.isEmpty)
         XCTAssertTrue(off.shipping.isEmpty)
     }
+
+    func testLowercaseCountryAndNationalPhoneAreNormalizedBeforeValidation() {
+        let parts = WalletContactParts(
+            firstName: "Ada",
+            lastName: "Lovelace",
+            email: "ada@example.com",
+            phone: "(415) 555-1212",
+            line1: "1 Market St",
+            city: "San Francisco",
+            state: "CA",
+            postalCode: "94105",
+            countryCode: "us"
+        )
+        let visibility = CustomerDetailsVisibility.resolve(fields: ["firstName", "email", "phone", "address", "city", "zipCode", "country", "state"])
+        let details = CustomerDetails.mergingWallet(billing: parts, shipping: nil)
+        XCTAssertEqual(details?.country, "US")
+        XCTAssertEqual(details?.phone, "+14155551212")
+        XCTAssertTrue(ApplePayHandler.contactErrors(for: details, collects: true, visibility: visibility, locale: "en").isEmpty)
+    }
+
+    func testInvalidContactReturnsPassKitContactErrors() {
+        let parts = WalletContactParts(
+            firstName: "Ada",
+            lastName: "Lovelace",
+            email: "not-an-email",
+            line1: "1 Market St",
+            city: "San Francisco",
+            state: "CA",
+            postalCode: "12",
+            countryCode: "us"
+        )
+        let visibility = CustomerDetailsVisibility.resolve(fields: ["firstName", "email", "address", "city", "zipCode", "country", "state"])
+        let details = CustomerDetails.mergingWallet(billing: parts, shipping: nil)
+        let errors = ApplePayHandler.contactErrors(for: details, collects: true, visibility: visibility, locale: "en")
+        let fields = errors.compactMap { ($0 as NSError).userInfo[PKPaymentErrorKey.contactFieldUserInfoKey.rawValue] as? PKContactField }
+        XCTAssertTrue(fields.contains(.emailAddress))
+        XCTAssertTrue(fields.contains(.postalAddress))
+        XCTAssertEqual(Set(fields).count, fields.count)
+        XCTAssertTrue(ApplePayHandler.contactErrors(for: details, collects: false, visibility: visibility, locale: "en").isEmpty)
+    }
 }

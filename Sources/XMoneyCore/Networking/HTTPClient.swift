@@ -36,6 +36,9 @@ final class HTTPClient {
         "region",
         "country",
         "customerdetails",
+        "customerdata",
+        "state",
+        "identifier",
     ]
 
     private let session: URLSession
@@ -99,7 +102,7 @@ final class HTTPClient {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
         applyBrowserHeaders(&request)
-        // Crypto asks for JSON. Accept */* plus a Safari user agent makes TwisPay return HTML.
+        // The server always answers with JSON. Crypto sends `Accept: application/json` as an explicit request for it.
         request.setValue(accept, forHTTPHeaderField: "Accept")
         request.setValue(
             "multipart/form-data; boundary=\(boundary)",
@@ -185,11 +188,12 @@ final class HTTPClient {
 
     /// Field names only. Values such as the order payload, checksum, and card data stay out of the log.
     private static func logOutgoingMultipart(url: URL, fields: [String: String]) {
+        guard isDebugLoggingEnabled else { return }
         let kind = PaymentKind.kind(fields: fields)
         let names = fields.keys.sorted().joined(separator: ",")
         let payloadChars = fields["jsonRequest"]?.count ?? 0
         let accept = PaymentKind.acceptHeader(fields: fields)
-        logger.info(
+        logger.debug(
             "POST \(url.absoluteString, privacy: .public) kind=\(kind, privacy: .public) accept=\(accept, privacy: .public) jsonRequestChars=\(payloadChars) fields=\(names, privacy: .public)"
         )
     }
@@ -336,7 +340,7 @@ final class HTTPClient {
         label: String
     ) throws -> String {
         if value.contains("\r") || value.contains("\n") || value.contains(boundary) {
-            throw PaymentError.network("Invalid multipart field \(label)")
+            throw PaymentError.network("\(PaymentError.invalidMultipartFieldPrefix) \(label)")
         }
         return value
     }

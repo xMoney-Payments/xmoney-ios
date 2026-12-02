@@ -1,7 +1,23 @@
 import Foundation
 
+/// A 3DS or gateway redirect the shopper must complete.
+/// GET challenges carry their parameters in `url`. POST challenges keep them in `formParams`.
+package struct ThreeDSChallenge: Equatable, Sendable {
+    package let url: URL
+    package let formMethod: String
+    package let formParams: [String: String]
+
+    package init(url: URL, formMethod: String = "GET", formParams: [String: String] = [:]) {
+        self.url = url
+        self.formMethod = formMethod.uppercased()
+        self.formParams = formParams
+    }
+
+    package var isPost: Bool { formMethod == "POST" }
+}
+
 package enum PaymentSubmissionResult {
-    case needs3DS(url: URL)
+    case needs3DS(ThreeDSChallenge)
     case redirect(url: URL)
     case transaction(id: String)
 }

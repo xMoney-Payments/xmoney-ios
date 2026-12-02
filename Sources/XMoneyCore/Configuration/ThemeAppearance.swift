@@ -339,7 +339,7 @@ package enum AppearanceLog {
 }
 
 public extension PaymentConfig.SRGBColor {
-    public init?(hex: String) {
+    init?(hex: String) {
         var raw = hex.trimmingCharacters(in: .whitespacesAndNewlines)
         if raw.hasPrefix("#") { raw.removeFirst() }
         guard let value = UInt64(raw, radix: 16) else { return nil }

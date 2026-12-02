@@ -20,12 +20,26 @@ package enum Strings {
 
     package static func formatAmount(_ amount: Double?, currency: String?, locale: String = "en-US") -> String? {
         guard let amount else { return nil }
-        let formatter = NumberFormatter()
-        formatter.numberStyle = .currency
-        formatter.locale = Locale(identifier: locale)
-        formatter.currencyCode = currency ?? "EUR"
+        let code = currency ?? "EUR"
+        let key = "\(locale)|\(code)"
+        amountFormatterLock.lock()
+        defer { amountFormatterLock.unlock() }
+        let formatter: NumberFormatter
+        if let cached = amountFormatters[key] {
+            formatter = cached
+        } else {
+            formatter = NumberFormatter()
+            formatter.numberStyle = .currency
+            formatter.locale = Locale(identifier: locale)
+            formatter.currencyCode = code
+            amountFormatters[key] = formatter
+        }
         return formatter.string(from: NSNumber(value: amount))
     }
+
+    /// `NumberFormatter` is costly to build and the pay button reformats on every update.
+    private static let amountFormatterLock = NSLock()
+    private static var amountFormatters: [String: NumberFormatter] = [:]
 
     package static func catalogKeys(for locale: String) -> Set<String> {
         Set(resolvedCatalog(for: locale).keys)
@@ -127,6 +141,13 @@ package enum Strings {
         "threeds.openBankApp.title": "Open your bank app?",
         "threeds.openBankApp.message": "Your bank wants to continue the payment confirmation in its app.",
         "threeds.openBankApp.open": "Open",
+        "crypto.close.title": "Leave the crypto payment?",
+        "crypto.close.message": "If you already started the transfer from your wallet, it will still go through, even if you close this page. The merchant will confirm your order once the payment is received.",
+        "crypto.close.stay": "Back to payment",
+        "crypto.close.confirm": "Close",
+        "threeds.openWallet.title": "Open your wallet app?",
+        "threeds.openWallet.message": "Your crypto payment wants to continue in your wallet app.",
+        "sheet.fieldsUnavailable": "Card and crypto payments are temporarily unavailable. Please try again later.",
     ]
 
     private static let el: [String: String] = [
@@ -201,6 +222,13 @@ package enum Strings {
         "threeds.openBankApp.title": "Άνοιγμα της εφαρμογής της τράπεζας;",
         "threeds.openBankApp.message": "Η τράπεζά σας θέλει να συνεχίσει την επιβεβαίωση της πληρωμής στην εφαρμογή της.",
         "threeds.openBankApp.open": "Άνοιγμα",
+        "crypto.close.title": "Να φύγετε από την πληρωμή με κρυπτονομίσματα;",
+        "crypto.close.message": "Αν έχετε ήδη ξεκινήσει τη μεταφορά από το πορτοφόλι σας, θα ολοκληρωθεί ακόμη και αν κλείσετε αυτή τη σελίδα. Ο έμπορος θα επιβεβαιώσει την παραγγελία σας μόλις ληφθεί η πληρωμή.",
+        "crypto.close.stay": "Πίσω στην πληρωμή",
+        "crypto.close.confirm": "Κλείσιμο",
+        "threeds.openWallet.title": "Άνοιγμα της εφαρμογής πορτοφολιού;",
+        "threeds.openWallet.message": "Η πληρωμή με κρυπτονομίσματα θέλει να συνεχίσει στην εφαρμογή του πορτοφολιού σας.",
+        "sheet.fieldsUnavailable": "Οι πληρωμές με κάρτα και κρυπτονομίσματα δεν είναι προσωρινά διαθέσιμες. Δοκιμάστε ξανά αργότερα.",
     ]
 
     private static let ro: [String: String] = [
@@ -275,6 +303,13 @@ package enum Strings {
         "threeds.openBankApp.title": "Deschideți aplicația băncii?",
         "threeds.openBankApp.message": "Banca dorește să continue confirmarea plății în aplicația sa.",
         "threeds.openBankApp.open": "Deschide",
+        "crypto.close.title": "Părăsiți plata cu criptomonede?",
+        "crypto.close.message": "Dacă ați început deja transferul din portofelul dvs., acesta va fi procesat chiar dacă închideți această pagină. Comerciantul vă va confirma comanda după primirea plății.",
+        "crypto.close.stay": "Înapoi la plată",
+        "crypto.close.confirm": "Închide",
+        "threeds.openWallet.title": "Deschideți aplicația portofelului?",
+        "threeds.openWallet.message": "Plata cu criptomonede dorește să continue în aplicația portofelului dvs.",
+        "sheet.fieldsUnavailable": "Plata cu cardul și cu criptomonede nu este disponibilă momentan. Încercați din nou mai târziu.",
     ]
 
     private static let bg: [String: String] = [
@@ -349,6 +384,13 @@ package enum Strings {
         "threeds.openBankApp.title": "Да се отвори ли приложението на банката?",
         "threeds.openBankApp.message": "Банката ви иска да продължи потвърждението на плащането в своето приложение.",
         "threeds.openBankApp.open": "Отвори",
+        "crypto.close.title": "Да напуснете ли плащането с криптовалута?",
+        "crypto.close.message": "Ако вече сте започнали превода от портфейла си, той ще бъде извършен дори да затворите тази страница. Търговецът ще потвърди поръчката ви, след като плащането бъде получено.",
+        "crypto.close.stay": "Назад към плащането",
+        "crypto.close.confirm": "Затвори",
+        "threeds.openWallet.title": "Да се отвори ли приложението на портфейла?",
+        "threeds.openWallet.message": "Плащането с криптовалута иска да продължи в приложението на портфейла ви.",
+        "sheet.fieldsUnavailable": "Плащането с карта и криптовалута временно не е налично. Опитайте отново по-късно.",
     ]
 
     private static let hu: [String: String] = [
@@ -423,6 +465,13 @@ package enum Strings {
         "threeds.openBankApp.title": "Megnyitja a banki alkalmazást?",
         "threeds.openBankApp.message": "A bankja az alkalmazásában szeretné folytatni a fizetés megerősítését.",
         "threeds.openBankApp.open": "Megnyitás",
+        "crypto.close.title": "Elhagyja a kriptofizetést?",
+        "crypto.close.message": "Ha már elindította az átutalást a tárcájából, az akkor is végbemegy, ha bezárja ezt az oldalt. A kereskedő megerősíti a rendelését, amint megérkezik a fizetés.",
+        "crypto.close.stay": "Vissza a fizetéshez",
+        "crypto.close.confirm": "Bezárás",
+        "threeds.openWallet.title": "Megnyitja a tárca alkalmazást?",
+        "threeds.openWallet.message": "A kriptofizetés a tárca alkalmazásában szeretné folytatni.",
+        "sheet.fieldsUnavailable": "A kártyás és a kriptofizetés átmenetileg nem érhető el. Próbálja újra később.",
     ]
 
     private static let pl: [String: String] = [
@@ -497,5 +546,12 @@ package enum Strings {
         "threeds.openBankApp.title": "Otworzyć aplikację banku?",
         "threeds.openBankApp.message": "Twój bank chce kontynuować potwierdzenie płatności w swojej aplikacji.",
         "threeds.openBankApp.open": "Otwórz",
+        "crypto.close.title": "Opuścić płatność kryptowalutą?",
+        "crypto.close.message": "Jeśli przelew z portfela został już rozpoczęty, zostanie zrealizowany, nawet jeśli zamkniesz tę stronę. Sprzedawca potwierdzi zamówienie po otrzymaniu płatności.",
+        "crypto.close.stay": "Wróć do płatności",
+        "crypto.close.confirm": "Zamknij",
+        "threeds.openWallet.title": "Otworzyć aplikację portfela?",
+        "threeds.openWallet.message": "Płatność kryptowalutą chce kontynuować w aplikacji Twojego portfela.",
+        "sheet.fieldsUnavailable": "Płatność kartą i kryptowalutą jest chwilowo niedostępna. Spróbuj ponownie później.",
     ]
 }

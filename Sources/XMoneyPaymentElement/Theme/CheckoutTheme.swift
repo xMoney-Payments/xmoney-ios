@@ -28,10 +28,6 @@ package struct CheckoutTheme {
     package static let defaultRowRadius: CGFloat = 16
     package static let defaultBrandTileRadius: CGFloat = 12
     package static let defaultPrimaryButtonRadius: CGFloat = 9999
-    /// `kyc-status-danger-solid`. The "!" badge keeps this in both themes.
-    private static let defaultErrorBadge = UIColor(hex: "#DC2626")!
-    private static let defaultErrorTextLight = UIColor(hex: "#DC2626")!
-    private static let defaultErrorTextDark = UIColor(hex: "#EF4444")!
     package let primaryButtonBackground: UIColor
     package let primaryButtonText: UIColor
     package let primaryButtonPressed: UIColor
@@ -104,9 +100,6 @@ package struct CheckoutTheme {
     /// The resolved sheet is dark, independent of the color-scheme flag.
     package let isDarkSurface: Bool
 
-    /** Low-contrast brands stay the brand color. The ink outline is not drawn. */
-    package var filledBrandNeedsOutline: Bool { false }
-
     /// Close and back icons sit on the sheet. Field text can follow a lighter card.
     package var sheetChromeText: UIColor { sheetText }
 
@@ -116,10 +109,7 @@ package struct CheckoutTheme {
         return a < 0.01 ? 0 : borderWidth
     }
 
-    package var selectionTint: UIColor { selectedBackground }
-    package var subtleBorder: UIColor { containerBorder }
     package var hairline: UIColor { footerBorder }
-    package var errorTextStrong: UIColor { errorText }
     package var containerRadius: CGFloat { paymentContainerRadius }
     package var fieldGroupRadius: CGFloat { formFieldRadius }
     package var fieldRowHeight: CGFloat { formFieldHeight }
@@ -230,7 +220,29 @@ package struct CheckoutTheme {
     package var border: UIColor { componentBorder }
     package var cornerRadius: CGFloat { borderRadius }
 
+    private struct FontKey: Hashable {
+        let family: String
+        let size: CGFloat
+        let weight: CGFloat
+    }
+
+    private static let fontLock = NSLock()
+    private static var fontCache: [FontKey: UIFont] = [:]
+
     package static func font(inFamily family: String, size: CGFloat, weight: UIFont.Weight) -> UIFont? {
+        let key = FontKey(family: family, size: size, weight: weight.rawValue)
+        fontLock.lock()
+        let cached = fontCache[key]
+        fontLock.unlock()
+        if let cached { return cached }
+        guard let font = makeFont(inFamily: family, size: size, weight: weight) else { return nil }
+        fontLock.lock()
+        fontCache[key] = font
+        fontLock.unlock()
+        return font
+    }
+
+    private static func makeFont(inFamily family: String, size: CGFloat, weight: UIFont.Weight) -> UIFont? {
         let descriptor = UIFontDescriptor(fontAttributes: [
             .family: family,
             .traits: [UIFontDescriptor.TraitKey.weight: weight],
@@ -242,25 +254,50 @@ package struct CheckoutTheme {
         return UIFont(name: family, size: size)
     }
 
-    private static func contrast(_ color: UIColor, against other: UIColor) -> CGFloat {
-        func luminance(_ color: UIColor) -> CGFloat {
-            var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
-            guard color.getRed(&red, green: &green, blue: &blue, alpha: &alpha) else { return 0 }
-            func linear(_ channel: CGFloat) -> CGFloat {
-                channel <= 0.04045 ? channel / 12.92 : pow((channel + 0.055) / 1.055, 2.4)
-            }
-            return 0.2126 * linear(red) + 0.7152 * linear(green) + 0.0722 * linear(blue)
-        }
-        let lighter = max(luminance(color), luminance(other))
-        let darker = min(luminance(color), luminance(other))
-        return (lighter + 0.05) / (darker + 0.05)
+    private struct ResolveKey: Equatable {
+        let appearance: PaymentConfig.Appearance
+        let isDark: Bool
+        let contentSizeScale: CGFloat
+        let increasedContrast: Bool
     }
 
+    private static let resolveLock = NSLock()
+    private static let resolveCacheLimit = 16
+    private static var resolveCache: [(key: ResolveKey, theme: CheckoutTheme)] = []
+
+    /// Resolves are memoized per (appearance, isDark, contentSizeScale, increasedContrast): views ask for the
+    /// theme on every trait change, and the derivation is pure.
     package static func resolve(
         config: PaymentConfig,
         isDark: Bool,
         contentSizeScale: CGFloat = 1,
         increasedContrast: Bool = false
+    ) -> CheckoutTheme {
+        let key = ResolveKey(
+            appearance: config.options.appearance,
+            isDark: isDark,
+            contentSizeScale: contentSizeScale,
+            increasedContrast: increasedContrast
+        )
+        resolveLock.lock()
+        if let hit = resolveCache.first(where: { $0.key == key }) {
+            resolveLock.unlock()
+            return hit.theme
+        }
+        resolveLock.unlock()
+        let theme = resolveUncached(config: config, isDark: isDark, contentSizeScale: contentSizeScale, increasedContrast: increasedContrast)
+        resolveLock.lock()
+        if resolveCache.count >= resolveCacheLimit { resolveCache.removeFirst() }
+        resolveCache.append((key, theme))
+        resolveLock.unlock()
+        return theme
+    }
+
+    private static func resolveUncached(
+        config: PaymentConfig,
+        isDark: Bool,
+        contentSizeScale: CGFloat,
+        increasedContrast: Bool
     ) -> CheckoutTheme {
         let tokens = ThemeDerivation.resolve(
             appearance: config.options.appearance,
@@ -346,12 +383,6 @@ package struct CheckoutTheme {
 }
 
 extension UIColor {
-    var resolvedLuminance: CGFloat {
-        var r: CGFloat = 0, g: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        getRed(&r, green: &g, blue: &b, alpha: &a)
-        return 0.2126 * r + 0.7152 * g + 0.0722 * b
-    }
-
     package convenience init?(hex: String?) {
         guard var hex = hex?.trimmingCharacters(in: .whitespaces) else { return nil }
         hex = hex.replacingOccurrences(of: "#", with: "")

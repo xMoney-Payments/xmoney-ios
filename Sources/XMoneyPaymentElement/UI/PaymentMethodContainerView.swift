@@ -673,20 +673,54 @@ final class PaymentMethodContainerView: UIView {
         let tile = BrandTileView(theme: theme, size: CGSize(width: 48, height: 34))
         tile.apply(style: .savedCard(brand: card.flatMap { SavedCardFormatting.savedCardBrandForIcon($0) }), theme: theme)
 
-        let title = UILabel()
-        let titleText = card.map { SavedCardFormatting.savedCardIssuerLabel($0) + " " + SavedCardFormatting.savedCardMaskedNumber($0) }
-            ?? Strings.text("sheet.savedCards", locale: locale)
-        title.attributedText = NSAttributedString(
-            string: titleText,
-            attributes: theme.titleAttributes(color: theme.primaryText)
-        )
+        let titleAttributes = theme.titleAttributes(color: theme.primaryText)
+        let titleView: UIView
+        if let card {
+            let bankLabel = UILabel()
+            bankLabel.attributedText = NSAttributedString(
+                string: SavedCardFormatting.savedCardIssuerLabel(card),
+                attributes: titleAttributes
+            )
+            bankLabel.numberOfLines = 1
+            bankLabel.lineBreakMode = .byTruncatingTail
+            bankLabel.setContentHuggingPriority(.required, for: .horizontal)
+            bankLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+            let last4Label = UILabel()
+            last4Label.attributedText = NSAttributedString(
+                string: SavedCardFormatting.savedCardMaskedNumber(card),
+                attributes: titleAttributes
+            )
+            last4Label.numberOfLines = 1
+            last4Label.setContentHuggingPriority(.required, for: .horizontal)
+            last4Label.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+            let titleSpacer = UIView()
+            titleSpacer.setContentHuggingPriority(.fittingSizeLevel, for: .horizontal)
+            titleSpacer.setContentCompressionResistancePriority(.fittingSizeLevel, for: .horizontal)
+
+            let titleRow = UIStackView(arrangedSubviews: [bankLabel, last4Label, titleSpacer])
+            titleRow.axis = .horizontal
+            titleRow.spacing = 4
+            titleRow.alignment = .center
+            titleView = titleRow
+        } else {
+            let title = UILabel()
+            title.attributedText = NSAttributedString(
+                string: Strings.text("sheet.savedCards", locale: locale),
+                attributes: titleAttributes
+            )
+            title.numberOfLines = 1
+            title.lineBreakMode = .byTruncatingTail
+            titleView = title
+        }
 
         let subtitle = UILabel()
         let subtitleText = card.map { SavedCardFormatting.savedCardMeta($0, locale: locale) } ?? ""
         theme.style(subtitle, text: subtitleText, size: 14, weight: .medium, color: theme.metaText)
         subtitle.isHidden = subtitleText.isEmpty
 
-        let textStack = UIStackView(arrangedSubviews: [title, subtitle])
+        let textStack = UIStackView(arrangedSubviews: [titleView, subtitle])
         textStack.axis = .vertical
         textStack.spacing = 0
 

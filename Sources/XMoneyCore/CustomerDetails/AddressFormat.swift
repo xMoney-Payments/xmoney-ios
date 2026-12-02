@@ -5,7 +5,8 @@ package struct AddressFormat: Equatable, Sendable {
     package let showRegion: Bool
     package let showPostal: Bool
     package let regionType: String?
-    package let postalPattern: NSRegularExpression
+    /// Nil only if the pattern failed to compile. The postal code is then not format-checked.
+    package let postalPattern: NSRegularExpression?
     package let skipPostalFormat: Bool
 
     package var regionLabelKey: String { "personalDetails.region.\(regionType ?? "generic")" }
@@ -22,6 +23,13 @@ package struct AddressFormat: Equatable, Sendable {
 package enum AddressFormats {
     private static let defaultPostalType = "postalCode"
     private static let defaultPattern = pattern("^[A-Za-z0-9][A-Za-z0-9\\s-]{1,11}$")
+
+    /// Countries whose postal pattern failed to compile. Always empty. Covered by a unit test.
+    package static var postalPatternFailures: [String] {
+        var failed = postalOverrides.filter { $0.value.pattern == nil }.map(\.key).sorted()
+        if defaultPattern == nil { failed.insert("default", at: 0) }
+        return failed
+    }
 
     package static let noPostalCountries: Set<String> = [
         "AE", "AG", "AO", "AW", "BF", "BI", "BJ", "BO", "BS", "BW", "BZ", "CD", "CF", "CG", "CI",
@@ -78,7 +86,7 @@ package enum AddressFormats {
         let region = regionTypeByCountry[code]
         return AddressFormat(
             postalType: override?.type ?? defaultPostalType,
-            showRegion: region != nil,
+            showRegion: region != nil && Subdivisions.hasRegions(countryCode: code),
             showPostal: !noPostalCountries.contains(code),
             regionType: region,
             postalPattern: override?.pattern ?? defaultPattern,
@@ -92,7 +100,8 @@ package enum AddressFormats {
         guard !normalized.isEmpty else { return false }
         if format.skipPostalFormat { return true }
         let range = NSRange(normalized.startIndex..., in: normalized)
-        guard let match = format.postalPattern.firstMatch(in: normalized, range: range) else { return false }
+        guard let postalPattern = format.postalPattern else { return true }
+        guard let match = postalPattern.firstMatch(in: normalized, range: range) else { return false }
         return match.range == range
     }
 
@@ -102,7 +111,7 @@ package enum AddressFormats {
 
     private struct PostalOverride {
         let type: String
-        let pattern: NSRegularExpression
+        let pattern: NSRegularExpression?
     }
 
     private static let postalOverrides: [String: PostalOverride] = [
@@ -147,9 +156,9 @@ package enum AddressFormats {
         "SG": PostalOverride(type: "postalCode", pattern: pattern("^\\d{6}$")),
     ]
 
-    private static func pattern(_ source: String, caseInsensitive: Bool = false) -> NSRegularExpression {
+    private static func pattern(_ source: String, caseInsensitive: Bool = false) -> NSRegularExpression? {
         var options: NSRegularExpression.Options = []
         if caseInsensitive { options.insert(.caseInsensitive) }
-        return try! NSRegularExpression(pattern: source, options: options)
+        return try? NSRegularExpression(pattern: source, options: options)
     }
 }

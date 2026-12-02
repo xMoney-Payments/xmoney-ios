@@ -37,6 +37,8 @@ package final class PersonalDetailsFormView: UIView, UITextFieldDelegate {
     private var contactErrorStack: UIStackView?
     private var addressErrorStack: UIStackView?
     private var renderedErrorSignature = ""
+    /// Messages currently shown under each section group, so unchanged rows are not rebuilt on every keystroke.
+    private var renderedSectionMessages: [ObjectIdentifier: [String]] = [:]
 
     package init(
         theme: CheckoutTheme,
@@ -640,7 +642,21 @@ package final class PersonalDetailsFormView: UIView, UITextFieldDelegate {
         let raw = field.text ?? ""
         switch key {
         case .fullName: values.fullName = raw
-        case .phone: values.phoneNational = raw
+        case .phone:
+            if let parsed = CustomerDetailsResolver.parsePastedPhone(
+                raw,
+                pickedPhoneCountry: values.phoneCountry,
+                addressCountry: values.country
+            ) {
+                // Autofill or paste of an international number: keep only the national digits.
+                values.phoneCountry = parsed.country
+                values.phoneNational = parsed.national
+                field.text = parsed.national
+                refreshPhoneCountryDisplay()
+                revalidate(changed: .phoneCountry, trigger: .change)
+            } else {
+                values.phoneNational = raw
+            }
         case .email: values.email = raw
         case .address: values.address = raw
         case .city: values.city = raw
@@ -648,6 +664,20 @@ package final class PersonalDetailsFormView: UIView, UITextFieldDelegate {
         default: break
         }
         revalidate(changed: key, trigger: .change)
+    }
+
+    package func textField(
+        _ textField: UITextField,
+        shouldChangeCharactersIn range: NSRange,
+        replacementString string: String
+    ) -> Bool {
+        guard let field = texts.first(where: { $0.value === textField })?.key else { return true }
+        return PersonalDetailsInputLimits.allows(
+            field: field,
+            current: textField.text ?? "",
+            range: range,
+            replacement: string
+        )
     }
 
     package func textFieldDidBeginEditing(_ textField: UITextField) {
@@ -725,19 +755,21 @@ package final class PersonalDetailsFormView: UIView, UITextFieldDelegate {
     /// 8pt stack spacing above the group matches the card group's 16pt gap.
     private func applySectionError(_ stack: UIStackView?, fields: [PersonalDetailsField]) {
         guard let stack else { return }
+        let messages = fields.compactMap { visibleError($0)?.localizedMessage(locale: locale) }
+        let id = ObjectIdentifier(stack)
+        if renderedSectionMessages[id] == messages, stack.arrangedSubviews.count == messages.count {
+            stack.isHidden = messages.isEmpty
+            return
+        }
+        renderedSectionMessages[id] = messages
         stack.arrangedSubviews.forEach {
             stack.removeArrangedSubview($0)
             $0.removeFromSuperview()
         }
-        for field in fields {
-            guard let error = visibleError(field) else { continue }
-            stack.addArrangedSubview(ErrorRowView(
-                message: error.localizedMessage(locale: locale),
-                theme: theme,
-                topInset: 8
-            ))
+        for message in messages {
+            stack.addArrangedSubview(ErrorRowView(message: message, theme: theme, topInset: 8))
         }
-        stack.isHidden = stack.arrangedSubviews.isEmpty
+        stack.isHidden = messages.isEmpty
     }
 
     private func visibleErrorSignature() -> String {

@@ -8,7 +8,7 @@ import XMoneyCore
 #endif
 
 public final class PaymentElement: UIView {
-    private let payment: EmbeddedPayment
+    private var payment: EmbeddedPayment
     private let onEvent: (EmbeddedEvent) -> Void
     private let loaderHost = UIView()
     private var loader: XCoinFlipLoaderView?
@@ -35,6 +35,11 @@ public final class PaymentElement: UIView {
         super.init(frame: .zero)
         isOpaque = false
         backgroundColor = .clear
+        wireController()
+        setupLoader()
+    }
+
+    private func wireController() {
         payment._controller.attachHostView(self)
         payment._controller.setOnLiveConfigChange { [weak self] in
             self?.applyLiveConfig()
@@ -48,7 +53,25 @@ public final class PaymentElement: UIView {
         payment._controller.setOnAwaitingCancelCheck { [weak self] in
             self?.formView?.setAwaitingCancelCheck(true)
         }
-        setupLoader()
+    }
+
+    /// Moves the Element onto another `EmbeddedPayment`, for example when SwiftUI hands the same view a new one.
+    /// The old payment stops driving this view, and the form is replaced by the loader until the next bind.
+    @MainActor
+    func rebind(to newPayment: EmbeddedPayment) {
+        guard newPayment !== payment else { return }
+        let old = payment._controller
+        old.bindSubmitHandler(nil)
+        old.setOnLiveConfigChange(nil)
+        old.setOnOrderLockChange(nil)
+        old.setOnOrderBound(nil)
+        old.setOnAwaitingCancelCheck(nil)
+        payment = newPayment
+        readyEmitted = false
+        wireController()
+        showLoader()
+        invalidateIntrinsicContentSize()
+        onContentSizeChange?()
     }
 
     @available(*, unavailable)
@@ -294,7 +317,16 @@ public final class PaymentElement: UIView {
         } else if pendingReveal {
             startRevealTask()
         }
-        guard let personalDetails, personalDetails.parent == nil, let parent = nearestViewController() else { return }
+        guard let personalDetails else { return }
+        if window == nil {
+            // Do not leave a child controller attached to a parent that no longer shows this view.
+            if personalDetails.parent != nil {
+                personalDetails.willMove(toParent: nil)
+                personalDetails.removeFromParent()
+            }
+            return
+        }
+        guard personalDetails.parent == nil, let parent = nearestViewController() else { return }
         parent.addChild(personalDetails)
         personalDetails.didMove(toParent: parent)
     }
@@ -698,7 +730,11 @@ public struct PaymentElementView: UIViewRepresentable {
     public func updateUIView(_ uiView: PaymentElement, context: Context) {
         context.coordinator.onEvent = onEvent
         if let bound = context.coordinator.payment, bound !== payment {
-            assertionFailure("PaymentElementView kept its element after EmbeddedPayment was replaced.")
+            // The host replaced its EmbeddedPayment. Move the Element onto it and bind the current order again.
+            context.coordinator.payment = payment
+            uiView.rebind(to: payment)
+            context.coordinator.bind(intent: intent, key: orderKey, origin: .surfaceMount, to: uiView)
+            return
         }
         let key = orderKey
         guard context.coordinator.lastOrderKey != key else { return }

@@ -127,14 +127,15 @@ struct PaymentService {
         if status == "pending-redirect", responseStatus == "3d-pending" {
             let urlString = data.threeDSFlowUrl ?? transaction?.redirectUrl
             if let urlString, let url = URL(string: urlString), url.scheme?.lowercased() == "https" {
-                return ParsedResponse(submission: .needs3DS(url: url), transactionId: transactionId)
+                return ParsedResponse(submission: .needs3DS(ThreeDSChallenge(url: url)), transactionId: transactionId)
             }
             throw PaymentError.threeDS("Missing 3DS URL")
         }
 
-        if data.isRedirect || data.is3d {
-            let url = try gatewayRedirectURL(data)
-            return ParsedResponse(submission: .needs3DS(url: url), transactionId: transactionId)
+        // Without a redirect URL there is nothing to open, so the back-URL and polling fallbacks below still apply.
+        if data.isRedirect || data.is3d, APIMap.nonBlank(data.threeDSFlowUrl ?? data.redirectUrl) != nil {
+            let challenge = try gatewayChallenge(data)
+            return ParsedResponse(submission: .needs3DS(challenge), transactionId: transactionId)
         }
 
         if let backURLString = data.orderRequestBackUrl,
@@ -158,12 +159,17 @@ struct PaymentService {
         throw PaymentError.payment("Invalid payment result")
     }
 
-    /// The challenge opens in `SFSafariViewController`, which can only load GET URLs.
-    private func gatewayRedirectURL(_ data: ConfirmPaymentData) throws -> URL {
+    /// GET parameters are folded into the URL. A POST gateway redirect keeps its form fields for the presenter.
+    /// The xMoney flow URL is always a GET page.
+    private func gatewayChallenge(_ data: ConfirmPaymentData) throws -> ThreeDSChallenge {
         guard let urlString = data.threeDSFlowUrl ?? data.redirectUrl,
               var components = URLComponents(string: urlString),
               components.scheme?.lowercased() == "https" else {
             throw PaymentError.threeDS("Missing 3DS URL")
+        }
+        if data.threeDSFlowUrl == nil, data.redirectFormMethod == "POST" {
+            guard let url = components.url else { throw PaymentError.threeDS("Missing 3DS URL") }
+            return ThreeDSChallenge(url: url, formMethod: "POST", formParams: data.redirectParams)
         }
         guard data.redirectFormMethod == "GET" else {
             throw PaymentError.threeDS("Unsupported 3DS redirect method")
@@ -180,8 +186,8 @@ struct PaymentService {
         }
         if let host = url.host {
             Logger(subsystem: "com.xmoney.paymentsheet", category: "payment")
-                .info("redirect host=\(host, privacy: .public)")
+                .debug("redirect host=\(host, privacy: .public)")
         }
-        return url
+        return ThreeDSChallenge(url: url)
     }
 }

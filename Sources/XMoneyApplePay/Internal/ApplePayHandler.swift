@@ -154,6 +154,36 @@ package final class ApplePayHandler: NSObject, PKPaymentAuthorizationControllerD
         return (billing, shipping)
     }
 
+    /// PassKit errors for contact fields that fail the same validation as the card form.
+    /// `PKPaymentRequest.paymentContactInvalidError` keeps the sheet open on the offending field.
+    package static func contactErrors(
+        for details: CustomerDetails?,
+        collects: Bool,
+        visibility: CustomerDetailsVisibility,
+        locale: String
+    ) -> [Error] {
+        guard collects else { return [] }
+        let errors = CustomerDetailsResolver.validationErrors(for: details, visibility: visibility)
+        var result: [Error] = []
+        var seen = Set<PKContactField>()
+        for field in PersonalDetailsField.allCases {
+            guard let error = errors[field] else { continue }
+            let contactField: PKContactField
+            switch field {
+            case .fullName: contactField = .name
+            case .email: contactField = .emailAddress
+            case .phone, .phoneCountry: contactField = .phoneNumber
+            case .country, .region, .address, .city, .postalCode: contactField = .postalAddress
+            }
+            guard seen.insert(contactField).inserted else { continue }
+            result.append(PKPaymentRequest.paymentContactInvalidError(
+                withContactField: contactField,
+                localizedDescription: error.localizedMessage(locale: locale)
+            ))
+        }
+        return result
+    }
+
     private func customerDetails(from payment: PKPayment) -> CustomerDetails? {
         guard collectsCustomerDetails else { return nil }
         return CustomerDetails.mergingWallet(
@@ -199,6 +229,18 @@ package final class ApplePayHandler: NSObject, PKPaymentAuthorizationControllerD
         didAuthorizePayment payment: PKPayment,
         handler completion: @escaping (PKPaymentAuthorizationResult) -> Void
     ) {
+        let details = customerDetails(from: payment)
+        let invalid = Self.contactErrors(
+            for: details,
+            collects: collectsCustomerDetails,
+            visibility: customerDetailsVisibility,
+            locale: engine.configuration.options.locale
+        )
+        if !invalid.isEmpty {
+            // Nothing is submitted, so the shopper can correct the contact inside the Apple Pay sheet and authorize again.
+            completion(PKPaymentAuthorizationResult(status: .failure, errors: invalid))
+            return
+        }
         didAuthorizePayment = true
         authorizationCompletion = completion
         let tokenData = payment.token.paymentData
@@ -210,7 +252,7 @@ package final class ApplePayHandler: NSObject, PKPaymentAuthorizationControllerD
                     walletType: "applePay",
                     token: token,
                     presenter: SheetHandoffPresenter(inner: self.presenter, handler: self),
-                    customerDetails: self.customerDetails(from: payment)
+                    customerDetails: details
                 )
                 self.completePassKit(with: result)
                 self.resolve(result)
@@ -283,10 +325,10 @@ final class SheetHandoffPresenter: ThreeDSPresenter {
         self.handler = handler
     }
 
-    func presentThreeDS(url: URL) async -> ThreeDSChallengeEnd {
+    func presentThreeDS(url: URL, isCrypto: Bool) async -> ThreeDSChallengeEnd {
         await handler?.relinquishSheetForChallenge()
         if Task.isCancelled { return .closedByPoll }
-        return await inner.presentThreeDS(url: url)
+        return await inner.presentThreeDS(url: url, isCrypto: isCrypto)
     }
 
     func dismissThreeDS() {
@@ -311,7 +353,7 @@ extension WalletContactParts {
             city: postal?.city ?? "",
             state: postal?.state ?? "",
             postalCode: postal?.postalCode ?? "",
-            countryCode: postal?.isoCountryCode ?? ""
+            countryCode: (postal?.isoCountryCode ?? "").uppercased()
         )
     }
 }

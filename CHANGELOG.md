@@ -6,19 +6,64 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-11-26
+
+### Breaking changes
+
+- The appearance type is now `PaymentConfig.Appearance` (it was `AppearanceConfig`). `colors`, `colorsLight`, `colorsDark`, `shapes`, `primaryButton`, `font.scale`, `options.style`, and `updateStyle` are removed.
+- The save-card checkbox starts unchecked. Shoppers opt in.
+- `PaymentConfig.paymentMethods.crypto` and `PaymentConfig.customerDetails` are new configuration. `PaymentError.invalidCustomerDetails` has its own code, `CUSTOMER_DETAILS_INVALID` (it was `PAYMENT_ERROR`).
+- Card, saved-card, and crypto Pay stay blocked until the details are valid when `customerDetails.card` is on.
+
+### Migration
+
+- Move appearance to `PaymentConfig.Appearance`:
+  - `colors` / `colorsLight` / `colorsDark` become `brandColor`, `accentColor`, `backgroundColor`, `neutralTint`, and `overrides`, with `colorScheme` choosing light, dark, or system.
+  - `shapes` and `primaryButton` become `shape` (`corners`, `pillButtons`) and `borders.width`.
+  - `font.scale` is removed; set `typography.fontFamily` for a custom font.
+  - Replace `options.style` and `updateStyle(_:)` with `options.appearance` and `updateAppearance(_:)`.
+- An empty appearance is the built-in light and dark themes. Overrides are painted as sent; a debug build logs a contrast problem and does not change the color.
+- If you relied on the save-card checkbox starting checked, tell shoppers to tick it. Nothing is saved unless they do.
+- Match on `error.code == "CUSTOMER_DETAILS_INVALID"` (or `PaymentError.invalidCustomerDetails`) instead of `PAYMENT_ERROR` for missing or invalid shopper details. The order is not consumed by that error, so the shopper can correct the details and pay again.
+- To offer crypto, enable `paymentMethods.crypto` and handle the results described under "Crypto results" below.
+
 ### Changed
 
-- Appearance is now `PaymentConfig.Appearance`: `brandColor`, `accentColor`, `backgroundColor`, `neutralTint`, `overrides`, `typography.fontFamily`, `borders.width`, `shape` (`corners`, `pillButtons`), and `colorScheme`. Removed: `colors`, `colorsLight`, `colorsDark`, `shapes`, `primaryButton`, `font.scale`, `options.style`, and `updateStyle`. An empty appearance is the built-in light and dark themes. The methods container radius defaults to 24. Overrides are painted as sent; a debug build logs a contrast problem and does not change the color.
+- Appearance is now `PaymentConfig.Appearance`: `brandColor`, `accentColor`, `backgroundColor`, `neutralTint`, `overrides`, `typography.fontFamily`, `borders.width`, `shape` (`corners`, `pillButtons`), and `colorScheme`. The methods container radius defaults to 24.
 - The save-card checkbox starts unchecked.
+- The `/fields` request retries once after a short pause. When it still fails, the sheet loads instead of failing: Apple Pay stays usable, card, saved-card, and crypto Pay are disabled, and an inline message says so.
+- Local validation errors (`CUSTOMER_DETAILS_INVALID`, or a request field that cannot be encoded) no longer consume the order.
+- The phone field accepts an international number from autofill or paste (`+40 722 123 456`). The country picker follows the number and the field keeps the national digits.
+- Phone country codes for `UM`, `VA`, and `EH` use the plain calling code. The phone country the shopper picked travels with the details, so `FI`/`AX` and `NO`/`SJ` validate against the same country the form used. Italian, San Marino, and Vatican numbers keep their leading 0.
+- Apple Pay contacts: country codes are uppercased, phone numbers are normalized to E.164, and the details go through the same validation as the card form. A bad contact is shown inside the Apple Pay sheet.
+- Text fields on the details page are length-limited (name 100, email 254, address, city, and postal code 255).
+- Entered shopper details are cleared after a completed payment and when the sheet closes.
+- The details page can be dismissed with the sheet; the draft is kept.
+- Logs use `.debug` or stay behind `HTTPClient.isDebugLoggingEnabled`. Transaction ids and error descriptions are private. Response redaction also covers `customerData`, `state`, and `identifier`.
 
 ### Added
 
-- `PaymentConfig.customerDetails` collects shopper details for card and Apple Pay. The field list comes from the account, or from `fields` when set. `defaultValues` prefills the card form. Card, saved-card, and crypto Pay stay blocked until the details are valid when `customerDetails.card` is on. A new order rechecks an open details page. Apple Pay requests the matching contact fields. A missing required field fails with `PaymentError.invalidCustomerDetails`. Embedded `PaymentElement` shows the page in place and reports the new height through `onContentSizeChange`.
-- `PaymentConfig.paymentMethods.crypto`. Off unless enabled. Continue opens the hosted page; closing that page consumes the order.
+- `PaymentConfig.customerDetails` collects shopper details for card and Apple Pay. The field list comes from the account, or from `fields` when set. `defaultValues` prefills the card form. A new order rechecks an open details page. Apple Pay requests the matching contact fields. A missing required field fails with `PaymentError.invalidCustomerDetails`. Embedded `PaymentElement` shows the page in place and reports the new height through `onContentSizeChange`.
+- `PaymentConfig.paymentMethods.crypto`. Off unless enabled. Continue opens the hosted Stripe page. See "Crypto results".
+- A confirmation dialog when the shopper closes the crypto page ("Leave the crypto payment?"), in all six locales. Card 3DS still closes without one.
+- `threeds.openWallet.*` copy: the crypto page asks "Open your wallet app?" instead of "Open your bank app?".
+
+### Crypto results
+
+- Stripe keeps the shopper on its page until the payment is final, which takes about 30 seconds to 5 minutes. The Stripe webhook is the source of truth for the result.
+- If the shopper closes the page, the SDK checks the payment once (about 4 seconds after Close, 30 seconds after a wallet app took over) and then reports `canceled`. A `canceled` result can still settle later when the shopper had already started the transfer from their wallet. Confirm the order from your backend, not from the SDK result alone.
+- iOS cannot intercept the Safari close button, so the SDK shows a "Leave the crypto payment?" dialog right after it. "Back to payment" reopens the same page. "Close" ends the flow as before.
+- Crypto is offered only for purchase orders in auth-and-capture mode. Verify-card and recurring orders hide the option, because the backend rejects them.
 
 ### Fixed
 
 - In dark mode, the remove-card prompt's "Keep it" button shows its label again.
+- A `3D`/redirect response that carries no redirect URL falls back to the back URL and then to transaction polling, as before, instead of failing with "Missing 3DS URL".
+- A missing or unreadable regions table no longer blocks Pay: region is not collected and a debug build asserts.
+- `PaymentElementView` rebinds when SwiftUI hands it a new `EmbeddedPayment` instead of asserting.
+- The embedded details page detaches from its parent view controller when the Element leaves its window and reattaches on return.
+- The payment sheet re-themes its grabber, close button, back chevron, and saved-cards title when the appearance or Dynamic Type changes.
+- Keyboard scrolling respects the scroll view's adjusted content inset.
 
 ## [1.1.1] - 2026-11-18
 

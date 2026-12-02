@@ -345,9 +345,9 @@ final class EmbeddedPaymentController: NSObject, ThreeDSPresenter {
 
     // MARK: - ThreeDSPresenter
 
-    func presentThreeDS(url: URL) async -> ThreeDSChallengeEnd {
+    func presentThreeDS(url: URL, isCrypto: Bool) async -> ThreeDSChallengeEnd {
         let locale = paymentConfig?.options.locale ?? liveConfiguration.options.locale
-        let session = ThreeDSSafariController(locale: locale)
+        let session = ThreeDSSafariController(locale: locale, isCrypto: isCrypto)
         threeDSSession = session
         let end = await session.present(url: url, from: topViewController())
         if case .userCanceled = end {

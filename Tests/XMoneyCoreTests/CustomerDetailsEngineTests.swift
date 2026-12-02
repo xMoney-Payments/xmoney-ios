@@ -76,21 +76,82 @@ final class CustomerDetailsEngineTests: XCTestCase {
         XCTAssertFalse(state.customerDetailsVisibility.isActive)
     }
 
-    func testFieldsFailureBlocksCardCollectionAndIsIgnoredWhenCardIsOff() async throws {
+    func testFieldsFailureLoadsWithCardPaymentsBlockedAndIsIgnoredWhenCardIsOff() async throws {
         let blocked = try makeSession(card: true, fields: nil, fieldsStatus: 500)
-        do {
-            _ = try await blocked.bind(intent: intent)
-            XCTFail("expected the fields failure to block load")
-        } catch let error as PaymentError {
-            guard case .load = error else {
-                XCTFail("expected load error, got \(error)")
-                return
-            }
-        }
+        let blockedState = try await blocked.bind(intent: intent)
+        XCTAssertTrue(blockedState.fieldsUnavailable)
+        XCTAssertFalse(blockedState.isCryptoAvailable)
+        XCTAssertFalse(blockedState.customerDetailsVisibility.isActive)
 
         let open = try makeSession(card: false, fields: nil, fieldsStatus: 500)
         let state = try await open.bind(intent: intent)
+        XCTAssertFalse(state.fieldsUnavailable)
         XCTAssertFalse(state.customerDetailsVisibility.isActive)
+    }
+
+    func testFieldsFailureIsRetriedOnceBeforeGivingUp() async throws {
+        let counter = RequestCounter()
+        let session = try makeSession(card: true, fields: nil, handler: { request in
+            if request.url?.path.contains("inline-checkout/fields") == true { counter.increment() }
+            return stub(request, fieldsStatus: 500)
+        })
+        let state = try await session.bind(intent: intent)
+        XCTAssertTrue(state.fieldsUnavailable)
+        XCTAssertEqual(counter.value, 2)
+    }
+
+    func testFieldsRecoverOnTheRetry() async throws {
+        let counter = RequestCounter()
+        let session = try makeSession(card: true, fields: nil, handler: { request in
+            if request.url?.path.contains("inline-checkout/fields") == true {
+                return (counter.increment() == 1 ? 500 : 200, json(["data": ["email"]]))
+            }
+            return stub(request, fieldsStatus: 200)
+        })
+        let state = try await session.bind(intent: intent)
+        XCTAssertFalse(state.fieldsUnavailable)
+        XCTAssertTrue(state.customerDetailsVisibility.showEmail)
+    }
+
+    func testCardSubmitIsRejectedWithoutConsumingWhenFieldsAreUnavailable() async throws {
+        var config = PaymentConfig(publicKey: "pk_test_stub")
+        config.customerDetails.card = true
+        config.paymentMethods.crypto.enabled = true
+        let session = try PaymentSession(configuration: config, intent: intent, http: failingFieldsHTTP())
+        _ = try await session.bind(intent: intent)
+
+        let cardResult = await session.submitNewCard(card, presenter: Presenter(), customerDetails: nil)
+        XCTAssertEqual(cardResult.status, .failed)
+        XCTAssertFalse(session.isOrderConsumed)
+    }
+
+    func testLocalValidationFailureDoesNotConsumeTheOrder() async throws {
+        let session = try makeSession(card: true, fields: .init(email: true))
+        _ = try await session.bind(intent: intent)
+        let rejected = await session.submitNewCard(
+            card,
+            presenter: Presenter(),
+            customerDetails: CustomerDetails(email: "not-an-email")
+        )
+        XCTAssertEqual(rejected.status, .failed)
+        XCTAssertFalse(session.isOrderConsumed)
+        XCTAssertFalse(session.isProcessing)
+
+        let retried = await session.submitNewCard(
+            card,
+            presenter: Presenter(),
+            customerDetails: CustomerDetails(email: "ada@example.com")
+        )
+        XCTAssertNil(rejection(retried))
+    }
+
+    func testInvalidCustomerDetailsHasItsOwnErrorCode() {
+        XCTAssertEqual(PaymentError.invalidCustomerDetails.code, "CUSTOMER_DETAILS_INVALID")
+        XCTAssertTrue(PaymentError.invalidCustomerDetails.isLocalValidationFailure)
+        XCTAssertFalse(PaymentError.payment("x").isLocalValidationFailure)
+        guard case .customerDetailsInvalid = PaymentError.from(code: "CUSTOMER_DETAILS_INVALID", message: "m") else {
+            return XCTFail("code should map back to customerDetailsInvalid")
+        }
     }
 
     func testCryptoSubmitFieldSet() throws {
@@ -131,8 +192,40 @@ final class CustomerDetailsEngineTests: XCTestCase {
         return try PaymentSession(configuration: config, intent: intent, http: http)
     }
 
+    private func failingFieldsHTTP() -> HTTPClient {
+        HTTPClient(execute: { @Sendable request in
+            let (status, data) = stub(request, fieldsStatus: 500)
+            let response = HTTPURLResponse(
+                url: request.url ?? URL(string: "https://invalid.local")!,
+                statusCode: status,
+                httpVersion: nil,
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            return (data, response)
+        })
+    }
+
     private let intent = PaymentIntent(orderPayload: OrderPayload("e30="), orderChecksum: OrderChecksum("cs"))
     private let card = CardInput(number: "4242424242424242", expiryMonth: "12", expiryYear: "30", cvv: "123")
+}
+
+private final class RequestCounter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+
+    @discardableResult
+    func increment() -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        count += 1
+        return count
+    }
+
+    var value: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return count
+    }
 }
 
 private final class Presenter: ThreeDSPresenter {

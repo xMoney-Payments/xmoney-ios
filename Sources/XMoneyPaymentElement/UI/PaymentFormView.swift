@@ -66,6 +66,25 @@ package final class PaymentFormView: UIView {
     private var cachedContentHeight: CGFloat = 280
     private var isMeasuringHeight = false
 
+    /// Hidden for verify-card and recurring orders: the backend rejects crypto for them.
+    private var showsCrypto: Bool {
+        config.paymentMethods.crypto.enabled && state.isCryptoAvailable
+    }
+
+    /// Message from the last failed submit that did not consume the order.
+    private var submitNotice: String?
+    private var noticeRow: ErrorRowView?
+
+    private var inlineNotice: String? {
+        if state.fieldsUnavailable {
+            return Strings.text("sheet.fieldsUnavailable", locale: config.options.locale)
+        }
+        return submitNotice
+    }
+
+    /// Card, saved-card, and crypto Pay need the account's customer-detail fields. Apple Pay does not.
+    private var blocksNonWalletPay: Bool { state.fieldsUnavailable }
+
     private var theme: CheckoutTheme {
         CheckoutTheme.resolve(
             config: config,
@@ -136,6 +155,15 @@ package final class PaymentFormView: UIView {
         if !processing || starting {
             awaitingCancelCheck = false
         }
+        if starting, submitNotice != nil {
+            submitNotice = nil
+            if let row = noticeRow {
+                contentStack.removeArrangedSubview(row)
+                row.removeFromSuperview()
+                noticeRow = nil
+                publishHeightChange()
+            }
+        }
         syncInteractionEnabled()
         updatePayButtonAppearance()
     }
@@ -154,6 +182,14 @@ package final class PaymentFormView: UIView {
         updatePayButtonAppearance()
     }
 
+    /// Shows `message` above the payment methods, or clears it when nil.
+    /// Used when a submit failed before anything was sent and the order is still usable.
+    package func showNotice(_ message: String?) {
+        guard submitNotice != message else { return }
+        submitNotice = message
+        rebuild()
+    }
+
     package func setOrderConsumed(_ consumed: Bool) {
         isOrderConsumed = consumed
         syncInteractionEnabled()
@@ -163,6 +199,8 @@ package final class PaymentFormView: UIView {
     private var interactionEnabled: Bool {
         !isProcessing && !isUpdatingOrder && !isOrderConsumed
     }
+
+    private var payEnabled: Bool { interactionEnabled && !blocksNonWalletPay }
 
     private func syncInteractionEnabled() {
         isUserInteractionEnabled = interactionEnabled
@@ -250,7 +288,8 @@ package final class PaymentFormView: UIView {
         methodContainer = nil
         cardPanel = nil
         cryptoPanel = nil
-        if selection == .crypto, !config.paymentMethods.crypto.enabled {
+        noticeRow = nil
+        if selection == .crypto, !showsCrypto {
             selection = state.savedCards.first.map { .saved($0.id) } ?? .newCard
         }
         buildContent()
@@ -438,9 +477,21 @@ package final class PaymentFormView: UIView {
             walletButton = applePayButton
             contentStack.addArrangedSubview(applePayButton)
             contentStack.setCustomSpacing(24, after: applePayButton)
-            let divider = OrDividerView(theme: t, label: Strings.text("sheet.or", locale: config.options.locale))
-            orDivider = divider
-            contentStack.addArrangedSubview(divider)
+            if !blocksNonWalletPay {
+                let divider = OrDividerView(theme: t, label: Strings.text("sheet.or", locale: config.options.locale))
+                orDivider = divider
+                contentStack.addArrangedSubview(divider)
+            }
+        }
+
+        if let message = inlineNotice {
+            let row = ErrorRowView(message: message, theme: t, topInset: 0, leadingInset: 0, messageSize: 14)
+            noticeRow = row
+            contentStack.addArrangedSubview(row)
+        }
+        if blocksNonWalletPay {
+            updatePayButtonAppearance()
+            return
         }
 
         if collectsPersonalDetails {
@@ -506,7 +557,7 @@ package final class PaymentFormView: UIView {
             }
             methodContainer = container
             contentStack.addArrangedSubview(container)
-        } else if config.paymentMethods.crypto.enabled {
+        } else if showsCrypto {
             let panel = PayWithCardPanelView(theme: t, locale: config.options.locale, form: form)
             panel.onSelect = { [weak self] in self?.setSelection(.newCard, animated: true) }
             cardPanel = panel
@@ -515,7 +566,7 @@ package final class PaymentFormView: UIView {
             contentStack.addArrangedSubview(form)
         }
 
-        if config.paymentMethods.crypto.enabled {
+        if showsCrypto {
             let panel = CryptoOptionPanel(theme: t, locale: config.options.locale)
             panel.onSelect = { [weak self] in self?.setSelection(.crypto, animated: true) }
             cryptoPanel = panel
@@ -611,7 +662,7 @@ package final class PaymentFormView: UIView {
         payButton.isHidden = isEditingSavedCards ? false : hidesPayButton
         if isEditingSavedCards {
             let title = Strings.text("button.continue", locale: config.options.locale)
-            payButton.apply(theme: t, title: title, processing: false, enabled: interactionEnabled)
+            payButton.apply(theme: t, title: title, processing: false, enabled: payEnabled)
             return
         }
         if isProcessing {
@@ -627,7 +678,7 @@ package final class PaymentFormView: UIView {
         )
         if selection == .crypto {
             let title = Strings.text("button.continue", locale: config.options.locale)
-            payButton.apply(theme: t, title: title, processing: false, enabled: interactionEnabled)
+            payButton.apply(theme: t, title: title, processing: false, enabled: payEnabled)
             return
         }
         let title = Strings.submitButtonTitle(
@@ -635,7 +686,7 @@ package final class PaymentFormView: UIView {
             locale: config.options.locale,
             amount: amount
         )
-        payButton.apply(theme: t, title: title, processing: false, enabled: interactionEnabled)
+        payButton.apply(theme: t, title: title, processing: false, enabled: payEnabled)
     }
 
     package func confirm() {
@@ -698,7 +749,8 @@ package final class PaymentFormView: UIView {
                 contentSize: scrollView.contentSize,
                 contentOffset: scrollView.contentOffset,
                 keyboardFrame: visibleBottom,
-                padding: 16
+                padding: 16,
+                contentInset: scrollView.adjustedContentInset
             ) else { return }
             scrollView.setContentOffset(target, animated: true)
         }
@@ -804,7 +856,7 @@ package final class PaymentFormView: UIView {
     }
 
     @objc private func payTapped() {
-        guard !isProcessing, !isOrderConsumed, isUserInteractionEnabled else { return }
+        guard !isProcessing, !isOrderConsumed, isUserInteractionEnabled, !blocksNonWalletPay else { return }
         if isEditingSavedCards {
             exitSavedCardEditing()
             return

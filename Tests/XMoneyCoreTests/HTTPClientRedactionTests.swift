@@ -16,6 +16,9 @@ final class HTTPClientRedactionTests: XCTestCase {
             "region": "Greater London",
             "country": "GB",
             "customerDetails": ["email": "nested@example.com"],
+            "customerData": ["email": "nested@example.com", "state": "CA"],
+            "state": "CA",
+            "identifier": "1234567890",
             "digitalWalletData": "token-value",
             "cardNumber": "4242",
             "code": 400,
@@ -36,6 +39,9 @@ final class HTTPClientRedactionTests: XCTestCase {
         XCTAssertEqual(redacted?["digitalWalletData"] as? String, "<redacted>")
         XCTAssertEqual(redacted?["cardNumber"] as? String, "<redacted>")
         XCTAssertEqual(redacted?["customerDetails"] as? String, "<redacted>")
+        XCTAssertEqual(redacted?["customerData"] as? String, "<redacted>")
+        XCTAssertEqual(redacted?["state"] as? String, "<redacted>")
+        XCTAssertEqual(redacted?["identifier"] as? String, "<redacted>")
         XCTAssertEqual(redacted?["code"] as? Int, 400)
         XCTAssertEqual(redacted?["message"] as? String, "declined")
     }

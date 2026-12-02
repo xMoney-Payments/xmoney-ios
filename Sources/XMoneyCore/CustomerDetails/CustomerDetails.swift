@@ -5,6 +5,9 @@ package struct CustomerDetails: Equatable, Sendable {
     package var fullName: String?
     package var email: String?
     package var phone: String?
+    /// Country the shopper picked for the phone number. Not sent to the API. It keeps validation on the same
+    /// country as the form when several share a dial code (`FI`/`AX`, `NO`/`SJ`).
+    package var phoneCountry: String?
     package var country: String?
     package var region: String?
     package var city: String?
@@ -15,6 +18,7 @@ package struct CustomerDetails: Equatable, Sendable {
         fullName: String? = nil,
         email: String? = nil,
         phone: String? = nil,
+        phoneCountry: String? = nil,
         country: String? = nil,
         region: String? = nil,
         city: String? = nil,
@@ -24,6 +28,7 @@ package struct CustomerDetails: Equatable, Sendable {
         self.fullName = fullName
         self.email = email
         self.phone = phone
+        self.phoneCountry = phoneCountry
         self.country = country
         self.region = region
         self.city = city
@@ -37,7 +42,10 @@ package struct CustomerDetails: Equatable, Sendable {
         var pruned = CustomerDetails()
         if visibility.showFullName { pruned.fullName = fullName }
         if visibility.showEmail { pruned.email = email }
-        if visibility.showPhone { pruned.phone = phone }
+        if visibility.showPhone {
+            pruned.phone = phone
+            pruned.phoneCountry = phoneCountry
+        }
         if visibility.showAddressSection {
             pruned.country = country
             pruned.region = region
@@ -69,6 +77,8 @@ package struct CustomerDetails: Equatable, Sendable {
         if let postalCode = CustomerDetails.trimmed(postalCode) { api["zipCode"] = postalCode }
 
         let street = CustomerDetails.trimmed(address) ?? ""
+        // The region is merged into `address` by contract (there is no separate `state` field).
+        // Confirm this with the backend before relying on it for per-country address validation.
         let regionName = CustomerDetails.trimmed(region) ?? ""
         var line = street
         if !regionName.isEmpty {
@@ -93,20 +103,29 @@ package struct CustomerDetails: Equatable, Sendable {
 
     /// Billing wins for name and address. Shipping wins for email and phone.
     /// Given and family names are joined, then split again on the first space.
-    /// The phone is the wallet string, not `+{dial}{national}`.
+    /// Country codes are uppercased. The phone is normalized to E.164, with the shipping or billing country as the
+    /// default region for national numbers. A phone that cannot be placed in a country is kept as given and fails validation.
     /// A known region becomes its canonical name. Anything else is kept raw.
     package static func mergingWallet(billing: WalletContactParts?, shipping: WalletContactParts?) -> CustomerDetails? {
         guard billing != nil || shipping != nil else { return nil }
         let firstName = nonBlank(billing?.firstName) ?? nonBlank(shipping?.firstName) ?? ""
         let lastName = nonBlank(billing?.lastName) ?? nonBlank(shipping?.lastName) ?? ""
         let email = nonBlank(shipping?.email) ?? nonBlank(billing?.email) ?? ""
-        let phone = nonBlank(shipping?.phone) ?? nonBlank(billing?.phone) ?? ""
+        var phone = nonBlank(shipping?.phone) ?? nonBlank(billing?.phone) ?? ""
         let line1 = nonBlank(billing?.line1) ?? nonBlank(shipping?.line1) ?? ""
         let line2 = nonBlank(billing?.line2) ?? nonBlank(shipping?.line2) ?? ""
         let city = nonBlank(billing?.city) ?? nonBlank(shipping?.city) ?? ""
         let state = nonBlank(billing?.state) ?? nonBlank(shipping?.state) ?? ""
         let postalCode = nonBlank(billing?.postalCode) ?? nonBlank(shipping?.postalCode) ?? ""
-        let countryCode = nonBlank(billing?.countryCode) ?? nonBlank(shipping?.countryCode) ?? ""
+        let countryCode = (nonBlank(billing?.countryCode) ?? nonBlank(shipping?.countryCode) ?? "").uppercased()
+        let phoneRegion = (nonBlank(shipping?.phone) != nil
+            ? nonBlank(shipping?.countryCode) ?? nonBlank(billing?.countryCode)
+            : nonBlank(billing?.countryCode) ?? nonBlank(shipping?.countryCode)) ?? ""
+        var phoneCountry: String?
+        if !phone.isEmpty, let normalized = PhoneNumber.e164(wallet: phone, defaultCountry: phoneRegion) {
+            phone = normalized.e164
+            phoneCountry = normalized.country
+        }
 
         let hasData = !firstName.isEmpty || !lastName.isEmpty || !email.isEmpty || !phone.isEmpty
             || !line1.isEmpty || !line2.isEmpty || !city.isEmpty || !state.isEmpty
@@ -118,6 +137,7 @@ package struct CustomerDetails: Equatable, Sendable {
             fullName: [firstName, lastName].filter { !$0.isEmpty }.joined(separator: " "),
             email: email,
             phone: phone,
+            phoneCountry: phoneCountry,
             country: countryCode,
             region: Subdivisions.regionName(countryCode: countryCode, administrativeArea: state)
                 ?? CustomerDetails.trimmed(state),
@@ -132,6 +152,7 @@ package struct CustomerDetails: Equatable, Sendable {
         copy.fullName = CustomerDetails.trimmed(copy.fullName)
         copy.email = CustomerDetails.trimmed(copy.email)
         copy.phone = CustomerDetails.trimmed(copy.phone)
+        copy.phoneCountry = CustomerDetails.trimmed(copy.phoneCountry)
         copy.country = CustomerDetails.trimmed(copy.country)
         copy.region = CustomerDetails.trimmed(copy.region)
         copy.city = CustomerDetails.trimmed(copy.city)
@@ -235,6 +256,14 @@ package final class PersonalDetailsProgress {
         return true
     }
 
+    /// Forgets what the shopper typed. The merchant prefill (`defaults`) stays for the next sheet.
+    package func clear() {
+        committed = nil
+        draft = nil
+        showsIncompleteError = false
+        hasConfirmed = false
+    }
+
     /// Drops a previous Continue when those values no longer satisfy `visibility`. The draft stays.
     package func revalidate(visibility: CustomerDetailsVisibility) {
         guard let committed else { return }
@@ -297,8 +326,10 @@ package struct PersonalDetailsValues: Equatable, Sendable {
         if visibility.showPhone {
             draft.phone = PhoneNumber.payload(
                 dialCode: Countries.byCode(phoneCountry)?.dialCode,
-                nationalInput: phoneNational
+                nationalInput: phoneNational,
+                countryCode: phoneCountry
             )
+            draft.phoneCountry = phoneCountry
         }
         if visibility.showAddressSection {
             let format = AddressFormats.format(countryCode: country)

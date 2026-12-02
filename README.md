@@ -26,12 +26,12 @@ Crypto is part of Payment Sheet and Payment Element. Turn it on with `paymentMet
 
 ## Installation
 
-Latest release: **`1.1.1`**
+Latest release: **`2.0.0`**
 
 ### Swift Package Manager
 
 ```swift
-.package(url: "https://github.com/xMoney-Payments/xmoney-ios.git", from: "1.1.1")
+.package(url: "https://github.com/xMoney-Payments/xmoney-ios.git", from: "2.0.0")
 ```
 
 Link `XMoneyPaymentSheet` for the drop-in (includes Element + Apple Pay). Or pick surfaces: `XMoneyPaymentElement`, `XMoneyApplePay`.
@@ -339,7 +339,11 @@ paymentMethods: .init(
 )
 ```
 
-Continue opens the hosted page in an `SFSafariViewController` and polls to the same `PaymentResult`. It sends customer details when `customerDetails.card` is on. Closing the page after Continue has started consumes the order.
+Continue opens the hosted Stripe page in an `SFSafariViewController` and polls to the same `PaymentResult`. It sends customer details when `customerDetails.card` is on. Closing the page after Continue has started consumes the order.
+
+Crypto is offered only for purchase orders in auth-and-capture mode. The option is hidden for verify-card and recurring orders, because the backend rejects crypto for them.
+
+**Crypto results** — Stripe keeps the shopper on its page until the payment is final, which takes about 30 seconds to 5 minutes. The Stripe webhook is the source of truth. If the shopper closes the page, the SDK checks the payment once (about 4 seconds after Close, 30 seconds after a wallet app took over) and then reports `canceled`. A `canceled` result can still settle later when the shopper had already started the transfer from their wallet, so confirm the order from your backend. iOS cannot intercept the Safari close button, so the SDK asks "Leave the crypto payment?" right after it: "Back to payment" reopens the page, "Close" ends the flow. Card 3DS closes without a dialog.
 
 ## Configuration
 
@@ -390,7 +394,7 @@ Pay uses current field validity. Cardholder name is always collected.
 
 ## Customer details
 
-`customerDetails` asks the shopper for the fields your account requires. Pass `fields` to replace that list; a flag left off is not collected. If the account list cannot be loaded and `customerDetails.card` is on, Pay stays disabled. `defaultValues` prefills the card form. Blank text and values that are not in the country, region, or phone lists are ignored. Apple Pay does not use them.
+`customerDetails` asks the shopper for the fields your account requires. Pass `fields` to replace that list; a flag left off is not collected. If the account list cannot be loaded and `customerDetails.card` is on, the request is retried once; if it still fails, the sheet loads with Apple Pay available, card, saved-card, and crypto Pay disabled, and an inline message explains why. `defaultValues` prefills the card form. Blank text and values that are not in the country, region, or phone lists are ignored. Apple Pay does not use them.
 
 ```swift
 PaymentConfig(
@@ -404,7 +408,7 @@ PaymentConfig(
 )
 ```
 
-Card, saved-card, and crypto Pay stay blocked until those fields are valid when `customerDetails.card` is on. An embedded `PaymentElement` shows the page in place and reports the new height through `onContentSizeChange`. Apple Pay requests the matching contact fields and sends them with the payment.
+Card, saved-card, and crypto Pay stay blocked until those fields are valid when `customerDetails.card` is on. If details still fail validation at submit, the payment fails with `CUSTOMER_DETAILS_INVALID` (`PaymentError.invalidCustomerDetails`) and the order is not consumed. A phone number pasted or autofilled with a `+` sets the country picker and keeps the national digits. Apple Pay contacts are checked the same way, and a bad contact is shown inside the Apple Pay sheet. An embedded `PaymentElement` shows the page in place and reports the new height through `onContentSizeChange`. Apple Pay requests the matching contact fields and sends them with the payment.
 
 ## Card holder verification
 

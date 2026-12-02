@@ -3,7 +3,27 @@ import OSLog
 
 package protocol ThreeDSPresenter: AnyObject {
     func presentThreeDS(url: URL) async -> ThreeDSChallengeEnd
+    /// `isCrypto` asks for a close confirmation, because closing the page does not stop a transfer the shopper started.
+    /// Conformers implement one of the two presentation methods. Each default forwards to the other.
+    func presentThreeDS(url: URL, isCrypto: Bool) async -> ThreeDSChallengeEnd
+    /// The engine calls this one. A POST challenge carries form fields that Safari cannot send, so presenters that
+    /// own a window override it. The default opens `challenge.url` through `presentThreeDS(url:isCrypto:)`.
+    func presentThreeDS(challenge: ThreeDSChallenge, isCrypto: Bool) async -> ThreeDSChallengeEnd
     func dismissThreeDS()
+}
+
+extension ThreeDSPresenter {
+    package func presentThreeDS(url: URL) async -> ThreeDSChallengeEnd {
+        await presentThreeDS(url: url, isCrypto: false)
+    }
+
+    package func presentThreeDS(url: URL, isCrypto: Bool) async -> ThreeDSChallengeEnd {
+        await presentThreeDS(url: url)
+    }
+
+    package func presentThreeDS(challenge: ThreeDSChallenge, isCrypto: Bool) async -> ThreeDSChallengeEnd {
+        await presentThreeDS(url: challenge.url, isCrypto: isCrypto)
+    }
 }
 
 package struct SheetState {
@@ -15,6 +35,11 @@ package struct SheetState {
     /// PassKit reports this device can make Apple Pay payments.
     package let applePayReady: Bool
     package let nameCheckValidationEnabled: Bool
+    /// Site `/config` returned `cryptoEnabled`. Combined with the merchant crypto flag before showing Pay with crypto.
+    package let cryptoEnabled: Bool
+    /// The account's customer-detail fields could not be loaded and the merchant collects details for card payments.
+    /// Card, saved-card, and crypto Pay stay disabled. Apple Pay does not need the fields.
+    package let fieldsUnavailable: Bool
     package let customerDetailsVisibility: CustomerDetailsVisibility
     /// Resolved prefill. Applied to ``personalDetails`` on the main actor after load.
     package let customerDetailsDefaults: PersonalDetailsValues
@@ -28,6 +53,8 @@ package struct SheetState {
         applePayAvailable: Bool,
         applePayReady: Bool = false,
         nameCheckValidationEnabled: Bool = false,
+        cryptoEnabled: Bool = false,
+        fieldsUnavailable: Bool = false,
         customerDetailsVisibility: CustomerDetailsVisibility = .inactive,
         customerDetailsDefaults: PersonalDetailsValues = PersonalDetailsValues(),
         personalDetails: PersonalDetailsProgress = PersonalDetailsProgress()
@@ -38,9 +65,21 @@ package struct SheetState {
         self.applePayAvailable = applePayAvailable
         self.applePayReady = applePayReady
         self.nameCheckValidationEnabled = nameCheckValidationEnabled
+        self.cryptoEnabled = cryptoEnabled
+        self.fieldsUnavailable = fieldsUnavailable
         self.customerDetailsVisibility = customerDetailsVisibility
         self.customerDetailsDefaults = customerDetailsDefaults
         self.personalDetails = personalDetails
+    }
+
+    /// Crypto is offered when the site enables it and the order is one the backend accepts for crypto.
+    /// Verify-card and recurring orders are rejected, so the option is hidden for them.
+    package var isCryptoAvailable: Bool {
+        Self.cryptoSupported(site: cryptoEnabled, orderInfo: orderInfo) && !fieldsUnavailable
+    }
+
+    package static func cryptoSupported(site cryptoEnabled: Bool, orderInfo: OrderPayloadInfo) -> Bool {
+        cryptoEnabled && !orderInfo.isVerifyCard && !orderInfo.isRecurring
     }
 
     package func withSavedCards(_ cards: [SavedCard]) -> SheetState {
@@ -51,6 +90,8 @@ package struct SheetState {
             applePayAvailable: applePayAvailable,
             applePayReady: applePayReady,
             nameCheckValidationEnabled: nameCheckValidationEnabled,
+            cryptoEnabled: cryptoEnabled,
+            fieldsUnavailable: fieldsUnavailable,
             customerDetailsVisibility: customerDetailsVisibility,
             customerDetailsDefaults: customerDetailsDefaults,
             personalDetails: personalDetails
@@ -65,6 +106,8 @@ package struct SheetState {
             applePayAvailable: applePayAvailable,
             applePayReady: applePayReady,
             nameCheckValidationEnabled: nameCheckValidationEnabled,
+            cryptoEnabled: cryptoEnabled,
+            fieldsUnavailable: fieldsUnavailable,
             customerDetailsVisibility: customerDetailsVisibility,
             customerDetailsDefaults: customerDetailsDefaults,
             personalDetails: progress
@@ -91,6 +134,8 @@ package final class PaymentEngine {
 
     private var sessionToken: String = ""
     private var nameCheckValidationEnabled: Bool = false
+    private var cryptoEnabled: Bool = false
+    private var fieldsUnavailable: Bool = false
     private var cachedWalletParams: [String: WalletParams] = [:]
     package var customerDetailsVisibility: CustomerDetailsVisibility = .inactive
 
@@ -144,7 +189,7 @@ package final class PaymentEngine {
         var savedCards: [SavedCard] = []
         var applePayParams: WalletParams?
         var customerFields: [String] = []
-        var fieldsUnavailable = false
+        var fieldsFetchFailed = false
         await withTaskGroup(of: LoadPart.self) { group in
             group.addTask {
                 do {
@@ -179,21 +224,35 @@ package final class PaymentEngine {
                     return .customerFields(await inlineFields.getFields(sessionToken: token))
                 }
             }
+            group.addTask {
+                Subdivisions.warmUp()
+                return .warmed
+            }
             for await part in group {
                 switch part {
+                case .warmed: break
                 case .siteConfig(let config): siteConfig = config
                 case .savedCards(let list): savedCards = list
                 case .applePayParams(let params): applePayParams = params
                 case .customerFields(let result):
                     customerFields = result.fields
-                    fieldsUnavailable = result.unavailable
+                    fieldsFetchFailed = result.unavailable
                 }
             }
         }
-        if fieldsUnavailable && configuration.customerDetails.card {
-            throw PaymentError.load(PaymentError.genericLoad)
-        }
+        // Apple Pay does not need the fields, so a failed fetch still loads the sheet. Card, saved-card, and
+        // crypto Pay stay disabled because the required details cannot be collected.
+        let blocksCardPayments = fieldsFetchFailed && configuration.customerDetails.card
         nameCheckValidationEnabled = siteConfig.nameCheckValidationEnabled
+        cryptoEnabled = siteConfig.cryptoEnabled
+        self.fieldsUnavailable = blocksCardPayments
+        #if DEBUG
+        if configuration.paymentMethods.crypto.enabled, !siteConfig.cryptoEnabled {
+            Self.paymentLogger.error(
+                "Crypto is enabled in PaymentConfig but /config did not return cryptoEnabled. Hiding Pay with crypto."
+            )
+        }
+        #endif
         let visibility = CustomerDetailsVisibility.resolve(fields: customerFields)
         customerDetailsVisibility = visibility
         let defaults = CustomerDetailsResolver.resolve(
@@ -215,6 +274,8 @@ package final class PaymentEngine {
             applePayAvailable: applePayAvailable,
             applePayReady: applePayReady,
             nameCheckValidationEnabled: nameCheckValidationEnabled,
+            cryptoEnabled: cryptoEnabled,
+            fieldsUnavailable: blocksCardPayments,
             customerDetailsVisibility: visibility,
             customerDetailsDefaults: defaults
         )
@@ -280,6 +341,10 @@ package final class PaymentEngine {
         presenter: ThreeDSPresenter,
         customerDetails: CustomerDetails? = nil
     ) async throws -> EngineResult {
+        if configuration.customerDetails.applePay, customerDetailsVisibility.isActive,
+           !CustomerDetailsResolver.validationErrors(for: customerDetails, visibility: customerDetailsVisibility).isEmpty {
+            throw PaymentError.invalidCustomerDetails
+        }
         let fields = payment.walletFields(
             walletType: walletType,
             token: token,
@@ -294,6 +359,12 @@ package final class PaymentEngine {
         presenter: ThreeDSPresenter,
         customerDetails: CustomerDetails? = nil
     ) async throws -> EngineResult {
+        let orderInfo = OrderPayloadDecoder.info(from: intent.orderPayload)
+        guard configuration.paymentMethods.crypto.enabled,
+              SheetState.cryptoSupported(site: cryptoEnabled, orderInfo: orderInfo),
+              !fieldsUnavailable else {
+            throw PaymentError.payment(PaymentError.cryptoNotEnabled)
+        }
         try requireCustomerDetails(customerDetails)
         let fields = payment.cryptoFields(
             orderPayload: intent.orderPayload,
@@ -326,7 +397,10 @@ package final class PaymentEngine {
     }
 
     private func requireCustomerDetails(_ details: CustomerDetails?) throws {
-        guard configuration.customerDetails.card, customerDetailsVisibility.isActive else { return }
+        guard configuration.customerDetails.card else { return }
+        // The account's field list could not be loaded, so what to collect is unknown. Nothing is sent.
+        if fieldsUnavailable { throw PaymentError.customerDetailsInvalid("Customer details are unavailable") }
+        guard customerDetailsVisibility.isActive else { return }
         guard let details else { throw PaymentError.invalidCustomerDetails }
         let visibility = customerDetailsVisibility
         let values = CustomerDetailsResolver.formValues(from: details, visibility: visibility)
@@ -353,13 +427,13 @@ package final class PaymentEngine {
 
     private func submit(fields: [String: String], presenter: ThreeDSPresenter) async throws -> EngineResult {
         let kind = PaymentKind.kind(fields: fields)
-        Self.paymentLogger.info("submit \(kind, privacy: .public)")
+        Self.paymentLogger.debug("submit \(kind, privacy: .public)")
         let response: ConfirmPaymentResponse
         do {
             response = try await payment.confirmPayment(fields: fields)
         } catch {
             Self.paymentLogger.error(
-                "submit \(kind, privacy: .public) failed before a payment result: \(String(describing: error), privacy: .public)"
+                "submit \(kind, privacy: .public) failed before a payment result: \(String(describing: error), privacy: .private)"
             )
             throw error
         }
@@ -368,21 +442,22 @@ package final class PaymentEngine {
             parsed = try payment.parse(response)
         } catch {
             Self.paymentLogger.error(
-                "submit \(kind, privacy: .public) response parse failed code=\(response.code ?? -1) status=\(response.status ?? "", privacy: .public) error=\(String(describing: error), privacy: .public)"
+                "submit \(kind, privacy: .public) response parse failed code=\(response.code ?? -1) status=\(response.status ?? "", privacy: .public) error=\(String(describing: error), privacy: .private)"
             )
             throw error
         }
-        Self.paymentLogger.info(
-            "submit \(kind, privacy: .public) accepted transaction=\(parsed.transactionId ?? "", privacy: .public)"
+        Self.paymentLogger.debug(
+            "submit \(kind, privacy: .public) accepted transaction=\(parsed.transactionId ?? "", privacy: .private)"
         )
 
         switch parsed.submission {
-        case let .needs3DS(url):
+        case let .needs3DS(challenge):
             let transactionId = try requireTransactionIdForThreeDS(parsed.transactionId)
             return try await handleThreeDSWithBackgroundRefresh(
-                url: url,
+                challenge: challenge,
                 transactionId: transactionId,
-                presenter: presenter
+                presenter: presenter,
+                isCrypto: kind == "crypto"
             )
 
         case .redirect:
@@ -406,6 +481,7 @@ package final class PaymentEngine {
         case savedCards([SavedCard])
         case applePayParams(WalletParams?)
         case customerFields(InlineFieldsResult)
+        case warmed
     }
 
     private enum CustomerFieldsSource {
@@ -419,15 +495,16 @@ package final class PaymentEngine {
     }
 
     private func handleThreeDSWithBackgroundRefresh(
-        url: URL,
+        challenge: ThreeDSChallenge,
         transactionId: String,
-        presenter: ThreeDSPresenter
+        presenter: ThreeDSPresenter,
+        isCrypto: Bool = false
     ) async throws -> EngineResult {
         let pollTask = Task {
             try await self.resolveByPolling(transactionId: transactionId)
         }
         let challengeTask = Task {
-            await presenter.presentThreeDS(url: url)
+            await presenter.presentThreeDS(challenge: challenge, isCrypto: isCrypto)
         }
 
         defer {

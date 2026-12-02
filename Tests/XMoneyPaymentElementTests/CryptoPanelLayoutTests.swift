@@ -113,7 +113,8 @@ final class CryptoPanelLayoutTests: XCTestCase {
                 isRecurring: false
             ),
             savedCards: savedCards,
-            applePayAvailable: false
+            applePayAvailable: false,
+            cryptoEnabled: true
         )
         return PaymentFormView(
             config: PaymentConfig(

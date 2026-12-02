@@ -16,6 +16,32 @@ final class ThemeResolutionTests: XCTestCase {
         )
     }
 
+    func testResolveIsMemoizedPerAppearanceModeAndTraits() {
+        let brand = PaymentConfig.Appearance(brandColor: .init(hex: "#1D4ED8"))
+        let first = resolve(brand, isDark: false)
+        let second = resolve(brand, isDark: false)
+        XCTAssertTrue(first.primary === second.primary)
+        XCTAssertFalse(first.primary === resolve(brand, isDark: true).primary)
+        XCTAssertNotEqual(
+            first.primary.hexString,
+            resolve(.init(brandColor: .init(hex: "#FACC15")), isDark: false).primary.hexString
+        )
+        let scaled = CheckoutTheme.resolve(
+            config: PaymentConfig(publicKey: "pk_test", options: .init(appearance: brand)),
+            isDark: false,
+            contentSizeScale: 1.3
+        )
+        XCTAssertFalse(scaled.primary === first.primary && scaled.fontScale == first.fontScale)
+    }
+
+    func testFontLookupIsCached() {
+        let a = CheckoutTheme.font(inFamily: "Helvetica", size: 16, weight: .regular)
+        let b = CheckoutTheme.font(inFamily: "Helvetica", size: 16, weight: .regular)
+        XCTAssertNotNil(a)
+        XCTAssertTrue(a === b)
+        XCTAssertNil(CheckoutTheme.font(inFamily: "NoSuchFamilyXYZ", size: 16, weight: .regular))
+    }
+
     func testEmptyAppearanceMatchesBuiltInThemes() {
         let light = resolve(isDark: false)
         let dark = resolve(isDark: true)
@@ -252,7 +278,6 @@ final class ThemeResolutionTests: XCTestCase {
         XCTAssertEqual(alpha, 0.63, accuracy: 0.02)
         dark.checkboxRing.getRed(nil, green: nil, blue: nil, alpha: &alpha)
         XCTAssertEqual(alpha, 0.63, accuracy: 0.02)
-        XCTAssertFalse(dark.filledBrandNeedsOutline)
 
         let light = resolve(isDark: false)
         light.radioIdle.getRed(nil, green: nil, blue: nil, alpha: &alpha)
@@ -269,7 +294,6 @@ final class ThemeResolutionTests: XCTestCase {
 
         let yellow = resolve(.init(brandColor: .init(hex: "#FACC15")), isDark: false)
         XCTAssertEqual(yellow.primaryButtonText.hexString, "#16141a")
-        XCTAssertFalse(yellow.filledBrandNeedsOutline)
     }
 
     func testDisabledFillIsAnOpaqueComposite() {

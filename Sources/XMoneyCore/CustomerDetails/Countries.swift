@@ -13,8 +13,9 @@ package struct Country: Equatable, Sendable {
 }
 
 package enum Countries {
-    /// Dial codes are copied from the checkout SDK `countries.js`, including
-    /// entries that already contain an area code (`AX`, `SJ`, `VA`, `EH`, `UM`).
+    /// Dial codes follow the checkout SDK `countries.js`. `AX` and `SJ` keep their area code
+    /// (`35818`, `4779`), so a phone country is carried alongside the number to tell them apart from `FI` and `NO`.
+    /// `UM`, `VA`, and `EH` use the plain country calling code so every dial code fits `maxDialCodeLength`.
     package static let all: [Country] = [
         Country(code: "AF", name: "Afghanistan", dialCode: "93"),
         Country(code: "AX", name: "Åland Islands", dialCode: "35818"),
@@ -252,15 +253,15 @@ package enum Countries {
         Country(code: "AE", name: "United Arab Emirates", dialCode: "971"),
         Country(code: "GB", name: "United Kingdom", dialCode: "44"),
         Country(code: "US", name: "United States", dialCode: "1"),
-        Country(code: "UM", name: "United States Minor Outlying Islands", dialCode: "268"),
+        Country(code: "UM", name: "United States Minor Outlying Islands", dialCode: "1"),
         Country(code: "UY", name: "Uruguay", dialCode: "598"),
         Country(code: "UZ", name: "Uzbekistan", dialCode: "998"),
         Country(code: "VU", name: "Vanuatu", dialCode: "678"),
-        Country(code: "VA", name: "Vatican City", dialCode: "3906698"),
+        Country(code: "VA", name: "Vatican City", dialCode: "39"),
         Country(code: "VE", name: "Venezuela", dialCode: "58"),
         Country(code: "VN", name: "Vietnam", dialCode: "84"),
         Country(code: "WF", name: "Wallis and Futuna", dialCode: "681"),
-        Country(code: "EH", name: "Western Sahara", dialCode: "2125288"),
+        Country(code: "EH", name: "Western Sahara", dialCode: "212"),
         Country(code: "YE", name: "Yemen", dialCode: "967"),
         Country(code: "ZM", name: "Zambia", dialCode: "260"),
         Country(code: "ZW", name: "Zimbabwe", dialCode: "263"),

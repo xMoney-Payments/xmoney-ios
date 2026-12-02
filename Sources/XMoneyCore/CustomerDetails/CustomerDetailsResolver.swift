@@ -89,7 +89,11 @@ package enum CustomerDetailsResolver {
             values.email = text(details.email)
         }
         let country = text(details.country).uppercased()
-        if visibility.showPhone, let phone = parsePhone(details.phone, preferredCountryCode: country) {
+        if visibility.showPhone, let phone = parsePhone(
+            details.phone,
+            preferredCountryCode: country,
+            phoneCountry: details.phoneCountry
+        ) {
             values.phoneCountry = phone.country
             values.phoneNational = phone.national
         }
@@ -103,13 +107,35 @@ package enum CustomerDetailsResolver {
         return values
     }
 
+    /// Errors for details that came from somewhere other than the form, such as Apple Pay contacts.
+    /// Empty when the details satisfy the visible fields. Nil details fail when any field is required.
+    package static func validationErrors(
+        for details: CustomerDetails?,
+        visibility: CustomerDetailsVisibility
+    ) -> [PersonalDetailsField: PersonalDetailsFieldError] {
+        guard visibility.isActive else { return [:] }
+        let values = details.map { formValues(from: $0, visibility: visibility) } ?? PersonalDetailsValues()
+        return CustomerDetailsValidator.validate(values, visibility: visibility)
+    }
+
     /// Splits an E.164 number (`+40722123456`) into a phone country and national digits.
     /// Returns nil when the value does not start with `+` or the dial code matches no country.
-    package static func parsePhone(_ value: String?, preferredCountryCode: String = "") -> ParsedPhone? {
+    /// `phoneCountry` is the country the shopper picked. When the number starts with its dial code it wins over
+    /// the longest-prefix guess, so `FI` + `18…` is not read as `AX`.
+    package static func parsePhone(
+        _ value: String?,
+        preferredCountryCode: String = "",
+        phoneCountry: String? = nil
+    ) -> ParsedPhone? {
         let raw = text(value)
         guard raw.hasPrefix("+") else { return nil }
         let digits = String(raw.filter { $0 >= "0" && $0 <= "9" })
         guard digits.count >= 2 else { return nil }
+
+        if let phoneCountry, let picked = Countries.byCode(phoneCountry),
+           digits.hasPrefix(picked.dialCode), digits.count > picked.dialCode.count {
+            return ParsedPhone(country: picked.code, national: String(digits.dropFirst(picked.dialCode.count)))
+        }
 
         let maxLength = min(maxDialCodeLength, digits.count - 1)
         for length in stride(from: maxLength, through: 1, by: -1) {
@@ -125,6 +151,23 @@ package enum CustomerDetailsResolver {
             return ParsedPhone(country: match.code, national: national)
         }
         return nil
+    }
+
+    /// A national-number field that now starts with `+` (autofill or paste) holds an international number.
+    /// Returns the phone country and national digits to keep, or nil when the text is not such a number.
+    /// The country the shopper already picked wins when the number starts with its dial code.
+    package static func parsePastedPhone(
+        _ raw: String,
+        pickedPhoneCountry: String,
+        addressCountry: String
+    ) -> ParsedPhone? {
+        guard text(raw).hasPrefix("+") else { return nil }
+        let picked = text(pickedPhoneCountry).uppercased()
+        return parsePhone(
+            raw,
+            preferredCountryCode: addressCountry.uppercased(),
+            phoneCountry: picked.isEmpty ? nil : picked
+        )
     }
 
     private static func text(_ value: String?) -> String {

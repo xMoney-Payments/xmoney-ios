@@ -24,6 +24,8 @@ package final class PaymentSheetViewController: UIViewController, PaymentSheetHe
     private var formView: PaymentFormView!
     private var personalDetails: PersonalDetailsViewController?
     private var closeButton: UIButton!
+    private var grabberView: GrabberView?
+    private var savedCardsBackIcon: UIImageView?
     private var savedCardsBackButton: UIButton!
     private var savedCardsTitleLabel: UILabel!
     private var lastReportedHeight: CGFloat = 0
@@ -61,7 +63,7 @@ package final class PaymentSheetViewController: UIViewController, PaymentSheetHe
 
     package override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
         super.traitCollectionDidChange(previousTraitCollection)
-        if traitCollection.hasDifferentColorAppearance(comparedTo: previousTraitCollection) {
+        if UIHelpers.traitsAffectingThemeChanged(traitCollection, from: previousTraitCollection) {
             applyTheme()
         }
     }
@@ -74,6 +76,11 @@ package final class PaymentSheetViewController: UIViewController, PaymentSheetHe
         savedCardsBackButton?.alpha = processing ? 0.4 : 1
         isModalInPresentation = processing
         navigationController?.isModalInPresentation = processing
+    }
+
+    /// Shows `message` above the payment methods. Used when a submit failed before anything was sent.
+    package func showNotice(_ message: String?) {
+        formView?.showNotice(message)
     }
 
     /// Pay stays locked. The title changes for the status check after the shopper leaves 3DS.
@@ -174,12 +181,28 @@ package final class PaymentSheetViewController: UIViewController, PaymentSheetHe
         view.layer.cornerRadius = t.sheetCornerRadius
         view.layer.maskedCorners = [.layerMinXMinYCorner, .layerMaxXMinYCorner]
         view.clipsToBounds = true
+        grabberView?.apply(theme: t)
+        (closeButton as? CircleCloseButton)?.apply(theme: t)
+        savedCardsBackIcon?.tintColor = t.sheetChromeText
+        savedCardsTitleLabel?.attributedText = savedCardsTitle(theme: t)
+    }
+
+    private func savedCardsTitle(theme t: CheckoutTheme) -> NSAttributedString {
+        NSAttributedString(
+            string: Strings.text("sheet.savedCards", locale: config.options.locale),
+            attributes: [
+                .font: t.font(ofSize: 21, weight: .semibold),
+                .foregroundColor: t.primaryText,
+                .kern: -0.63,
+            ]
+        )
     }
 
     private func buildLayout() {
         let t = theme
 
         let grabber = GrabberView(theme: t)
+        grabberView = grabber
 
         let close = CircleCloseButton(theme: t, locale: config.options.locale)
         close.addTarget(self, action: #selector(closeTapped), for: .touchUpInside)
@@ -198,17 +221,11 @@ package final class PaymentSheetViewController: UIViewController, PaymentSheetHe
         backIcon.isUserInteractionEnabled = false
         backIcon.translatesAutoresizingMaskIntoConstraints = false
         back.addSubview(backIcon)
+        savedCardsBackIcon = backIcon
         savedCardsBackButton = back
 
         let titleLabel = UILabel()
-        titleLabel.attributedText = NSAttributedString(
-            string: Strings.text("sheet.savedCards", locale: config.options.locale),
-            attributes: [
-                .font: t.font(ofSize: 21, weight: .semibold),
-                .foregroundColor: t.primaryText,
-                .kern: -0.63,
-            ]
-        )
+        titleLabel.attributedText = savedCardsTitle(theme: t)
         titleLabel.numberOfLines = 2
         titleLabel.isHidden = true
         titleLabel.translatesAutoresizingMaskIntoConstraints = false

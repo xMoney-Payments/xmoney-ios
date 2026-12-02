@@ -218,6 +218,11 @@ package final class PaymentSession {
             isProcessing = false
             return Self.canceled
         } catch let error as PaymentError {
+            if error.isLocalValidationFailure {
+                // Nothing was sent, so the order is not consumed and the shopper can correct the input.
+                isProcessing = false
+                return EngineResult.failed(error)
+            }
             return finishFailed(error)
         } catch {
             return finishFailed(.payment(error.localizedDescription))
@@ -230,8 +235,16 @@ package final class PaymentSession {
         return true
     }
 
+    /// Drops everything the shopper typed. Called after a completed payment and when the sheet closes.
+    package func clearPersonalDetails() {
+        personalDetails.clear()
+    }
+
     private func finish(_ result: EngineResult, didAuthorize: Bool) {
         isProcessing = false
+        if result.status == .complete {
+            clearPersonalDetails()
+        }
         if OrderConsumption.shouldConsume(status: result.status, didAuthorize: didAuthorize) {
             isOrderConsumed = true
         }

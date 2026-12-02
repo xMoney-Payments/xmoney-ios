@@ -20,10 +20,18 @@ package enum PhoneNumber {
         return withoutFormatting.filter(Self.isASCIIDigit)
     }
 
-    /// Drops one leading 0 only when 6–15 digits remain.
-    package static func formatNationalForPayload(_ digits: String) -> String {
+    /// Italian numbers include the leading 0 in the international form (`+39 06 ...`), so it is never a trunk prefix.
+    package static let countriesKeepingTrunkZero: Set<String> = ["IT", "SM", "VA"]
+
+    package static func keepsTrunkZero(countryCode: String?) -> Bool {
+        guard let countryCode else { return false }
+        return countriesKeepingTrunkZero.contains(countryCode.uppercased())
+    }
+
+    /// Drops one leading 0 only when 6–15 digits remain, unless the country keeps it.
+    package static func formatNationalForPayload(_ digits: String, keepsTrunkZero: Bool = false) -> String {
         guard !digits.isEmpty else { return "" }
-        guard digits.hasPrefix("0") else { return digits }
+        guard !keepsTrunkZero, digits.hasPrefix("0") else { return digits }
         let stripped = String(digits.dropFirst())
         if stripped.count >= minDigits && stripped.count <= maxDigits {
             return stripped
@@ -44,10 +52,35 @@ package enum PhoneNumber {
     }
 
     /// `+{dial}{national}`. Empty when either part is missing.
-    package static func payload(dialCode: String?, nationalInput: String) -> String {
+    package static func payload(dialCode: String?, nationalInput: String, countryCode: String? = nil) -> String {
         guard let dialCode, !dialCode.isEmpty else { return "" }
-        let national = formatNationalForPayload(normalizeNationalDigits(nationalInput))
+        let national = formatNationalForPayload(
+            normalizeNationalDigits(nationalInput),
+            keepsTrunkZero: keepsTrunkZero(countryCode: countryCode)
+        )
         guard !national.isEmpty else { return "" }
         return "+\(dialCode)\(national)"
+    }
+
+    /// Wallet contacts carry whatever the shopper typed: `+40 722 123 456`, `0040 722…`, or a national `(415) 555-1212`.
+    /// International numbers are kept as `+digits`. A national number takes `defaultCountry`'s dial code.
+    /// Returns nil when the number cannot be placed in a country.
+    package static func e164(wallet raw: String, defaultCountry: String) -> (e164: String, country: String)? {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        let digits = normalizeNationalDigits(trimmed)
+        guard !digits.isEmpty else { return nil }
+        let region = defaultCountry.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
+
+        if trimmed.hasPrefix("+") || trimmed.hasPrefix("00") {
+            let international = trimmed.hasPrefix("+") ? digits : String(digits.dropFirst(2))
+            guard let parsed = CustomerDetailsResolver.parsePhone("+" + international, preferredCountryCode: region) else {
+                return nil
+            }
+            return ("+" + international, parsed.country)
+        }
+        guard let country = Countries.byCode(region) else { return nil }
+        let result = payload(dialCode: country.dialCode, nationalInput: digits, countryCode: country.code)
+        return result.isEmpty ? nil : (result, country.code)
     }
 }

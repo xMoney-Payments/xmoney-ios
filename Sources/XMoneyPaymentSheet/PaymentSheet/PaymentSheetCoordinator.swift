@@ -56,7 +56,7 @@ package final class PaymentSheetCoordinator: NSObject, PaymentSheetViewControlle
         transitioning.dimmingColor = theme.scrim
         transitioning.canDismiss = { [weak self] in
             guard let self else { return false }
-            if self.sheetVC?.isShowingPersonalDetails == true { return false }
+            // An open details page does not block dismissal; the draft is cleared with the sheet.
             return !self.session.isProcessing
         }
         transitioning.onRequestClose = { [weak self] in
@@ -166,6 +166,7 @@ package final class PaymentSheetCoordinator: NSObject, PaymentSheetViewControlle
             self?.presentedNav = nil
             self?.sheetVC = nil
             self?.sheetTransitioningDelegate = nil
+            self?.session.clearPersonalDetails()
             if let result {
                 self?.finish(result)
             }
@@ -195,10 +196,14 @@ package final class PaymentSheetCoordinator: NSObject, PaymentSheetViewControlle
         paymentTask?.cancel()
         paymentTask = Task { @MainActor in
             let result = await operation()
-            if result.status == .canceled && !session.isOrderConsumed {
+            // A cancel before authorization, or a failure raised before anything was sent, leaves the order usable.
+            if (result.status == .canceled || result.status == .failed) && !session.isOrderConsumed {
                 self.onEvent(.processing(false))
                 self.sheetVC?.setProcessing(false)
                 self.presentedNav?.isModalInPresentation = false
+                if result.status == .failed {
+                    self.sheetVC?.showNotice(result.errorMessage)
+                }
                 return
             }
             self.dismissSheet(animated: true, result: result)
@@ -252,8 +257,8 @@ package final class PaymentSheetCoordinator: NSObject, PaymentSheetViewControlle
 
     // MARK: - ThreeDSPresenter
 
-    package func presentThreeDS(url: URL) async -> ThreeDSChallengeEnd {
-        let session = ThreeDSSafariController(locale: config.options.locale)
+    package func presentThreeDS(url: URL, isCrypto: Bool) async -> ThreeDSChallengeEnd {
+        let session = ThreeDSSafariController(locale: config.options.locale, isCrypto: isCrypto)
         threeDSSession = session
         let end = await session.present(url: url, from: sheetVC)
         if case .userCanceled = end {

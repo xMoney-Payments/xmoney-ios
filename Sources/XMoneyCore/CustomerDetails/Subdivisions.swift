@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 
 package struct Subdivision: Equatable, Sendable {
     package let name: String
@@ -11,7 +12,19 @@ package enum Subdivisions {
         let aliases: [String]?
     }
 
+    private static let logger = Logger(subsystem: "com.xmoney.paymentsheet", category: "customer-details")
+
     private static let byCountry: [String: [Subdivision]] = load()
+
+    /// Reads the table once. Call from a background task to keep the first form build off the main thread.
+    package static func warmUp() {
+        _ = byCountry
+    }
+
+    /// False when the bundled table could not be read. Region is then not collected, so Pay is not blocked.
+    package static func hasRegions(countryCode: String) -> Bool {
+        !list(countryCode: countryCode).isEmpty
+    }
 
     package static func list(countryCode: String) -> [Subdivision] {
         let code = countryCode.trimmingCharacters(in: .whitespacesAndNewlines).uppercased()
@@ -38,9 +51,21 @@ package enum Subdivisions {
     }
 
     private static func load() -> [String: [Subdivision]] {
-        guard let url = CoreAssets.bundle.url(forResource: "subdivisions", withExtension: "json"),
-              let data = try? Data(contentsOf: url),
+        decode(url: CoreAssets.bundle.url(forResource: "subdivisions", withExtension: "json")) { message in
+            logger.error("\(message, privacy: .public)")
+            assertionFailure(message)
+        }
+    }
+
+    /// A missing or undecodable table is reported through `onFailure` and yields no regions.
+    static func decode(url: URL?, onFailure: (String) -> Void) -> [String: [Subdivision]] {
+        guard let url else {
+            onFailure("subdivisions.json is missing from the XMoneyCore bundle. Regions are not collected.")
+            return [:]
+        }
+        guard let data = try? Data(contentsOf: url),
               let decoded = try? JSONDecoder().decode([String: [Stored]].self, from: data) else {
+            onFailure("subdivisions.json could not be decoded. Regions are not collected.")
             return [:]
         }
         var result: [String: [Subdivision]] = [:]

@@ -6,10 +6,11 @@ import XMoneyCore
 // MARK: - Grabber
 
 package final class GrabberView: UIView {
+    private let pill = UIView()
+
     package init(theme: CheckoutTheme) {
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
-        let pill = UIView()
         pill.backgroundColor = theme.grabber
         pill.layer.cornerRadius = 2
         pill.translatesAutoresizingMaskIntoConstraints = false
@@ -23,6 +24,10 @@ package final class GrabberView: UIView {
         ])
     }
 
+    package func apply(theme: CheckoutTheme) {
+        pill.backgroundColor = theme.grabber
+    }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 }
@@ -30,9 +35,11 @@ package final class GrabberView: UIView {
 // MARK: - Close
 
 package final class CircleCloseButton: UIButton {
+    private let icon = UIImageView()
+
     package init(theme: CheckoutTheme, locale: String = "en-US") {
         super.init(frame: .zero)
-        let icon = UIImageView(image: EmbeddedAssets.image(named: "close")?.withRenderingMode(.alwaysTemplate))
+        icon.image = EmbeddedAssets.image(named: "close")?.withRenderingMode(.alwaysTemplate)
         icon.tintColor = theme.sheetChromeText
         icon.isUserInteractionEnabled = false
         icon.translatesAutoresizingMaskIntoConstraints = false
@@ -51,6 +58,11 @@ package final class CircleCloseButton: UIButton {
             widthAnchor.constraint(equalToConstant: 44),
             heightAnchor.constraint(equalToConstant: 44),
         ])
+    }
+
+    package func apply(theme: CheckoutTheme) {
+        icon.tintColor = theme.sheetChromeText
+        tintColor = theme.sheetChromeText
     }
 
     @available(*, unavailable)
@@ -99,10 +111,8 @@ final class OrDividerView: UIView {
 
 final class RadioIndicator: UIView {
     private let ring = CAShapeLayer()
-    private let outline = CAShapeLayer()
     private let dot = UIView()
     private var theme: CheckoutTheme
-    private var showsOutline = false
 
     init(theme: CheckoutTheme) {
         self.theme = theme
@@ -111,9 +121,6 @@ final class RadioIndicator: UIView {
         backgroundColor = .clear
         ring.fillColor = UIColor.clear.cgColor
         ring.lineWidth = 2
-        outline.fillColor = UIColor.clear.cgColor
-        outline.lineWidth = 1
-        layer.addSublayer(outline)
         layer.addSublayer(ring)
         dot.layer.cornerRadius = 7
         dot.translatesAutoresizingMaskIntoConstraints = false
@@ -140,21 +147,14 @@ final class RadioIndicator: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         ring.frame = bounds
-        outline.frame = bounds
-        let outlineWidth: CGFloat = showsOutline ? 1 : 0
-        outline.lineWidth = outlineWidth
-        let ringInset = ring.lineWidth / 2 + outlineWidth
+        let ringInset = ring.lineWidth / 2
         ring.path = UIBezierPath(ovalIn: bounds.insetBy(dx: ringInset, dy: ringInset)).cgPath
-        let outlineInset = max(outlineWidth / 2, 0.5)
-        outline.path = UIBezierPath(ovalIn: bounds.insetBy(dx: outlineInset, dy: outlineInset)).cgPath
     }
 
     func setSelected(_ selected: Bool, theme: CheckoutTheme, animated: Bool) {
         self.theme = theme
         let updates = {
-            self.showsOutline = selected && theme.filledBrandNeedsOutline
             self.ring.strokeColor = (selected ? theme.primary : theme.radioIdle).cgColor
-            self.outline.strokeColor = (self.showsOutline ? theme.stateIndicatorBorder : UIColor.clear).cgColor
             self.dot.backgroundColor = theme.primary
             self.dot.alpha = selected ? 1 : 0
             self.setNeedsLayout()
@@ -211,8 +211,7 @@ final class CheckboxControl: UIControl {
         let updates = {
             if checked {
                 self.box.backgroundColor = self.theme.primary
-                let outline = self.theme.filledBrandNeedsOutline
-                self.box.layer.borderColor = (outline ? self.theme.stateIndicatorBorder : UIColor.clear).cgColor
+                self.box.layer.borderColor = UIColor.clear.cgColor
                 self.checkView.image = EmbeddedAssets.image(named: "check")?
                     .withRenderingMode(.alwaysTemplate)
                 self.checkView.tintColor = self.theme.primaryButtonText
@@ -264,6 +263,16 @@ final class BrandTileView: UIView {
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
+
+    /// An explicit shadow path keeps Core Animation from rasterizing the tile's shape on every frame.
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard layer.shadowOpacity > 0 else {
+            layer.shadowPath = nil
+            return
+        }
+        layer.shadowPath = UIBezierPath(roundedRect: bounds, cornerRadius: layer.cornerRadius).cgPath
+    }
 
     func apply(style: BrandTileStyle, theme: CheckoutTheme) {
         brandIcon?.removeFromSuperview()
