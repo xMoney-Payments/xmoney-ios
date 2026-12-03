@@ -169,7 +169,6 @@ package final class CardFormView: UIView, UITextFieldDelegate {
     private func makeForceSaveNotice() -> UIView {
         let icon = InfoCircleIconView()
         icon.iconColor = theme.primaryText
-        icon.markColor = theme.background
         icon.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             icon.widthAnchor.constraint(equalToConstant: 16),
@@ -177,23 +176,23 @@ package final class CardFormView: UIView, UITextFieldDelegate {
         ])
 
         let title = UILabel()
-        title.numberOfLines = 0
-        title.attributedText = noticeText(
-            Strings.text("elements.savedCardNoticeTitle", locale: config.locale),
-            font: theme.font(ofSize: 14, weight: .bold),
+        theme.style(
+            title,
+            text: Strings.text("elements.savedCardNoticeTitle", locale: config.locale),
+            size: 14,
+            weight: .bold,
             color: theme.primaryText,
-            lineHeight: 16,
-            kern: -0.14
+            multiline: true
         )
 
         let body = UILabel()
-        body.numberOfLines = 0
-        body.attributedText = noticeText(
-            Strings.text("elements.savedCardNoticeBody", locale: config.locale),
-            font: theme.font(ofSize: 14, weight: .regular),
-            color: theme.placeholderText,
-            lineHeight: 14 * 1.4,
-            kern: 0
+        theme.style(
+            body,
+            text: Strings.text("elements.savedCardNoticeBody", locale: config.locale),
+            size: 14,
+            weight: .regular,
+            color: theme.secondaryText,
+            multiline: true
         )
 
         let copy = UIStackView(arrangedSubviews: [title, body])
@@ -209,39 +208,22 @@ package final class CardFormView: UIView, UITextFieldDelegate {
 
         let wrap = UIView()
         wrap.addSubview(row)
-        let top: CGFloat = config.isSpaced ? 6 : 18
-        let bottom: CGFloat = config.isSpaced ? 4 : 12
-        let horizontal: CGFloat = config.isSpaced ? 8 : 2
         NSLayoutConstraint.activate([
-            row.topAnchor.constraint(equalTo: wrap.topAnchor, constant: top),
-            row.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: horizontal),
-            row.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -horizontal),
-            row.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -bottom),
+            row.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 18),
+            row.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 2),
+            row.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -2),
+            row.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -12),
         ])
+        for view in [wrap, row, copy, title, body] {
+            view.setContentCompressionResistancePriority(.required, for: .vertical)
+            view.setContentHuggingPriority(.required, for: .vertical)
+        }
         wrap.isAccessibilityElement = true
         wrap.accessibilityLabel = [
             Strings.text("elements.savedCardNoticeTitle", locale: config.locale),
             Strings.text("elements.savedCardNoticeBody", locale: config.locale),
         ].joined(separator: ". ")
         return wrap
-    }
-
-    private func noticeText(
-        _ text: String,
-        font: UIFont,
-        color: UIColor,
-        lineHeight: CGFloat,
-        kern: CGFloat
-    ) -> NSAttributedString {
-        let style = NSMutableParagraphStyle()
-        style.minimumLineHeight = lineHeight * theme.fontScale
-        style.maximumLineHeight = lineHeight * theme.fontScale
-        return NSAttributedString(string: text, attributes: [
-            .font: font,
-            .foregroundColor: color,
-            .kern: kern * theme.fontScale,
-            .paragraphStyle: style,
-        ])
     }
 
     private func setup() {
@@ -413,6 +395,7 @@ package final class CardFormView: UIView, UITextFieldDelegate {
         ))
         spaced.addArrangedSubview(expCvvRow)
         if config.saveCardPolicy == .force {
+            spaced.setCustomSpacing(0, after: expCvvRow)
             spaced.addArrangedSubview(makeForceSaveNotice())
         }
     }
@@ -883,10 +866,9 @@ package final class CardFormView: UIView, UITextFieldDelegate {
     }
 }
 
-/// Filled info circle matching the checkout `info-circle` icon.
+/// Even-odd info circle. The "i" is a hole so the surface behind the icon shows through.
 private final class InfoCircleIconView: UIView {
     var iconColor: UIColor = .label { didSet { setNeedsDisplay() } }
-    var markColor: UIColor = .white { didSet { setNeedsDisplay() } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -902,20 +884,15 @@ private final class InfoCircleIconView: UIView {
         let scale = min(bounds.width, bounds.height) / 16
         guard scale > 0 else { return }
 
+        let path = UIBezierPath()
+        path.append(UIBezierPath(ovalIn: CGRect(x: scale, y: scale, width: 14 * scale, height: 14 * scale)))
+        path.append(UIBezierPath(ovalIn: CGRect(x: 7 * scale, y: 3.75 * scale, width: 2 * scale, height: 2 * scale)))
+        path.append(UIBezierPath(
+            roundedRect: CGRect(x: 7.25 * scale, y: 7.25 * scale, width: 1.5 * scale, height: 4 * scale),
+            cornerRadius: 0.75 * scale
+        ))
+        path.usesEvenOddFillRule = true
         iconColor.setFill()
-        UIBezierPath(ovalIn: CGRect(x: scale, y: scale, width: 14 * scale, height: 14 * scale)).fill()
-
-        markColor.setStroke()
-        let stem = UIBezierPath()
-        stem.lineWidth = 1.5 * scale
-        stem.lineCapStyle = .round
-        stem.move(to: CGPoint(x: 8 * scale, y: 7.25 * scale))
-        stem.addLine(to: CGPoint(x: 8 * scale, y: 11.25 * scale))
-        stem.stroke()
-
-        markColor.setFill()
-        UIBezierPath(
-            ovalIn: CGRect(x: 7 * scale, y: 3.75 * scale, width: 2 * scale, height: 2 * scale)
-        ).fill()
+        path.fill()
     }
 }
