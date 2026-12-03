@@ -4,7 +4,8 @@ import XMoneyCore
 import XMoneyPaymentElement
 
 private let amountStepMinor: Int64 = 500
-private let amountMinMinor: Int64 = 500
+/// €4.99, so a €5 step from 4.99 / 9.99 / 14.99 never snaps up to a round €5.00.
+private let amountMinMinor: Int64 = 499
 
 /**
  * Update the bound order without unmounting Payment Element.
@@ -33,7 +34,7 @@ struct UpdateOrderSampleView: View {
             publicKey: ExampleSecrets.publicKey,
             card: .init(savedCards: .init(enabled: true)),
             paymentMethods: .init(applePay: .init(enabled: true, appearance: wallet)),
-            options: .init(style: style, appearance: exampleAppearance())
+            options: .init(appearance: exampleAppearance(isDark: theme.isDark))
         )
 
         SampleScaffold(
@@ -127,7 +128,6 @@ struct UpdateOrderSampleView: View {
     }
 
     private func applyLiveTheme(_ configuration: PaymentConfig) {
-        payment?.updateStyle(configuration.options.style)
         payment?.updateWalletAppearance(configuration.paymentMethods.applePay.appearance)
         payment?.updateAppearance(configuration.options.appearance)
     }

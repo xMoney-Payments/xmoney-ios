@@ -10,6 +10,7 @@ public enum PaymentError: Error, Equatable, LocalizedError {
     case applePay(String)
     case cardHolderVerification(String)
     case load(String)
+    case customerDetailsInvalid(String)
     case canceled
     case unknown(code: String, message: String)
 
@@ -24,6 +25,7 @@ public enum PaymentError: Error, Equatable, LocalizedError {
         case .applePay: return "APPLE_PAY"
         case .cardHolderVerification: return "CARD_HOLDER_VERIFICATION"
         case .load: return "LOAD_ERROR"
+        case .customerDetailsInvalid: return "CUSTOMER_DETAILS_INVALID"
         case .canceled: return "CANCELED"
         case let .unknown(code, _): return code
         }
@@ -39,7 +41,8 @@ public enum PaymentError: Error, Equatable, LocalizedError {
              let .invalidKey(message),
              let .applePay(message),
              let .cardHolderVerification(message),
-             let .load(message):
+             let .load(message),
+             let .customerDetailsInvalid(message):
             return message
         case .canceled:
             return "Payment canceled"
@@ -52,6 +55,7 @@ public enum PaymentError: Error, Equatable, LocalizedError {
 
     public static let nameCheckNotEnabled =
         "Card holder name verification is not enabled for this site. Remove card holder verification or contact support."
+    public static let cryptoNotEnabled = "Crypto payments are not enabled for this site."
     public static let verificationRejected =
         "Card owner verification rejected by cardOwnerVerificationCallback"
 
@@ -61,6 +65,25 @@ public enum PaymentError: Error, Equatable, LocalizedError {
     /// Thrown by `updateOrder` / `prepare` when a different order is requested
     /// while a charge is in flight. Compare with `==`.
     public static let paymentInProgress = PaymentError.payment("Payment in progress")
+    public static let invalidCustomerDetails = PaymentError.customerDetailsInvalid("Customer details are incomplete")
+
+    /// Prefix of the error thrown before any request when a multipart field cannot be encoded safely.
+    package static let invalidMultipartFieldPrefix = "Invalid multipart field"
+
+    /// Raised before any network call, so the order has not been touched and the shopper can fix the input and retry.
+    package var isLocalValidationFailure: Bool {
+        switch self {
+        case .customerDetailsInvalid:
+            return true
+        case let .network(message):
+            return message.hasPrefix(Self.invalidMultipartFieldPrefix)
+        case let .payment(message):
+            // Crypto is refused before anything is sent, so the order stays usable.
+            return message == Self.cryptoNotEnabled
+        default:
+            return false
+        }
+    }
 
     public static let genericLoad = "Failed to load"
     public static let genericApplePay = "Apple Pay failed"
@@ -89,12 +112,15 @@ public enum PaymentError: Error, Equatable, LocalizedError {
 
     private static let sdkAuthoredMessages: Set<String> = [
         nameCheckNotEnabled,
+        cryptoNotEnabled,
         verificationRejected,
         "Missing session token",
         "Missing 3DS URL",
         "Polling timed out",
         "Invalid public key",
         "Payment canceled",
+        "Customer details are incomplete",
+        "Payment in progress",
         "Missing currency for card holder verification",
         "Missing transaction id",
         genericNetwork,
@@ -127,6 +153,7 @@ public enum PaymentError: Error, Equatable, LocalizedError {
         case "APPLE_PAY": return .applePay(message)
         case "CARD_HOLDER_VERIFICATION": return .cardHolderVerification(message)
         case "LOAD_ERROR": return .load(message)
+        case "CUSTOMER_DETAILS_INVALID": return .customerDetailsInvalid(message)
         case "CANCELED": return .canceled
         default: return .unknown(code: code, message: message)
         }

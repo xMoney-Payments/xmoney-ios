@@ -201,6 +201,14 @@ struct ExampleResultPanel: View {
             return (successTitle, "Your payment went through.", "checkmark", ExampleColors.purple, ExampleColors.purple.opacity(0.12))
         case .failed:
             return (failureTitle, "Something went wrong. You can try again.", "xmark", ExampleColors.error, ExampleColors.error.opacity(0.12))
+        case .processing:
+            return (
+                "Payment processing",
+                "Your transfer is being confirmed. Your server polls for the final result.",
+                "minus",
+                ExampleColors.purple,
+                ExampleColors.purple.opacity(0.12)
+            )
         case .canceled:
             return (
                 canceledTitle,
@@ -222,6 +230,9 @@ struct ExampleResultPanel: View {
                 .joined(separator: " ")
             var rows: [(String, String)] = []
             rows.append(("Status", (tx.status?.isEmpty == false ? tx.status! : "Complete")))
+            if let crypto = tx.cryptoTransactionStatus {
+                rows.append(("Crypto status", crypto.rawValue))
+            }
             if let amount = formatAmount(tx.amount, tx.currencyKey, fallbackAmount) {
                 rows.append(("Amount", amount))
             }
@@ -233,6 +244,16 @@ struct ExampleResultPanel: View {
             if let desc = tx.description, !desc.isEmpty { rows.append(("Description", desc)) }
             if !name.isEmpty { rows.append(("Customer", name)) }
             if let email = customer?.email, !email.isEmpty { rows.append(("Email", email)) }
+            if let identifier = customer?.identifier, !identifier.isEmpty {
+                rows.append(("Identifier", identifier))
+            }
+            if let phone = customer?.phone, !phone.isEmpty { rows.append(("Phone", phone)) }
+            if let country = customer?.country, !country.isEmpty { rows.append(("Country", country)) }
+            if let city = customer?.city, !city.isEmpty { rows.append(("City", city)) }
+            if let address = customerAddress(customer) { rows.append(("Address", address)) }
+            if let created = customer?.creationDate, !created.isEmpty {
+                rows.append(("Date", formatCustomerDate(created)))
+            }
             return rows
         case let .failed(error):
             return [
@@ -240,6 +261,17 @@ struct ExampleResultPanel: View {
                 ("Error code", error.code),
                 ("Message", error.merchantMessage()),
             ]
+        case let .processing(tx):
+            var rows: [(String, String)] = [("Status", "Processing")]
+            if let crypto = tx.cryptoTransactionStatus {
+                rows.append(("Crypto status", crypto.rawValue))
+            }
+            if let amount = formatAmount(tx.amount, tx.currencyKey, fallbackAmount) {
+                rows.append(("Amount", amount))
+            }
+            if let id = tx.id, !id.isEmpty { rows.append(("Transaction", id)) }
+            rows.append(("Message", "Poll the transaction for the final result."))
+            return rows
         case .canceled:
             return [
                 ("Status", "Canceled"),
@@ -247,6 +279,29 @@ struct ExampleResultPanel: View {
             ]
         }
     }
+}
+
+private func customerAddress(_ customer: TransactionCustomer?) -> String? {
+    guard let customer else { return nil }
+    let parts = [customer.address, customer.state, customer.zipCode]
+        .compactMap { $0 }
+        .filter { !$0.isEmpty }
+    return parts.isEmpty ? nil : parts.joined(separator: ", ")
+}
+
+private func formatCustomerDate(_ raw: String) -> String {
+    let parser = ISO8601DateFormatter()
+    parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+    var date = parser.date(from: raw)
+    if date == nil {
+        parser.formatOptions = [.withInternetDateTime]
+        date = parser.date(from: raw)
+    }
+    guard let date else { return raw }
+    let output = DateFormatter()
+    output.locale = Locale(identifier: "en_US")
+    output.dateFormat = "MMM d, yyyy, h:mm a"
+    return output.string(from: date)
 }
 
 private func formatAmount(_ amount: String?, _ currency: String?, _ fallback: String?) -> String? {
@@ -613,9 +668,11 @@ struct ExampleSwitchRow: View {
                     Text(title)
                         .font(ExampleFont.titleMedium)
                         .foregroundColor((theme.isDark ? ExampleColors.darkText : ExampleColors.lightText).opacity(enabled ? 1 : 0.38))
-                    Text(subtitle)
-                        .font(ExampleFont.bodyMedium)
-                        .foregroundColor((theme.isDark ? ExampleColors.darkMuted : ExampleColors.lightMuted).opacity(enabled ? 1 : 0.38))
+                    if !subtitle.isEmpty {
+                        Text(subtitle)
+                            .font(ExampleFont.bodyMedium)
+                            .foregroundColor((theme.isDark ? ExampleColors.darkMuted : ExampleColors.lightMuted).opacity(enabled ? 1 : 0.38))
+                    }
                 }
                 Spacer()
                 Toggle("", isOn: $isOn)

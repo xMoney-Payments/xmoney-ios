@@ -56,6 +56,7 @@ package final class PaymentSheetCoordinator: NSObject, PaymentSheetViewControlle
         transitioning.dimmingColor = theme.scrim
         transitioning.canDismiss = { [weak self] in
             guard let self else { return false }
+            // An open details page does not block dismissal; the draft is cleared with the sheet.
             return !self.session.isProcessing
         }
         transitioning.onRequestClose = { [weak self] in
@@ -67,8 +68,10 @@ package final class PaymentSheetCoordinator: NSObject, PaymentSheetViewControlle
             transitioning?.presentationController?.updateLayout(animated: true)
         }
 
+        nav.view.backgroundColor = theme.background
         nav.modalPresentationStyle = .custom
         nav.transitioningDelegate = transitioning
+        nav.delegate = self
         self.presentedNav = nav
         presenter.present(nav, animated: true)
         nav.presentationController?.delegate = self
@@ -163,6 +166,7 @@ package final class PaymentSheetCoordinator: NSObject, PaymentSheetViewControlle
             self?.presentedNav = nil
             self?.sheetVC = nil
             self?.sheetTransitioningDelegate = nil
+            self?.session.clearPersonalDetails()
             if let result {
                 self?.finish(result)
             }
@@ -192,10 +196,14 @@ package final class PaymentSheetCoordinator: NSObject, PaymentSheetViewControlle
         paymentTask?.cancel()
         paymentTask = Task { @MainActor in
             let result = await operation()
-            if result.status == .canceled && !session.isOrderConsumed {
+            // A cancel before authorization, or a failure raised before anything was sent, leaves the order usable.
+            if (result.status == .canceled || result.status == .failed) && !session.isOrderConsumed {
                 self.onEvent(.processing(false))
                 self.sheetVC?.setProcessing(false)
                 self.presentedNav?.isModalInPresentation = false
+                if result.status == .failed {
+                    self.sheetVC?.showNotice(result.errorMessage)
+                }
                 return
             }
             self.dismissSheet(animated: true, result: result)
@@ -204,12 +212,32 @@ package final class PaymentSheetCoordinator: NSObject, PaymentSheetViewControlle
 
     // MARK: - PaymentSheetViewControllerDelegate
 
-    package func sheetDidTapPayWithCard(_ input: CardInput) {
-        run { await self.session.submitNewCard(input, presenter: self) }
+    package func sheetDidTapPayWithCard(_ input: CardInput, customerDetails: CustomerDetails?) {
+        run { await self.session.submitNewCard(input, presenter: self, customerDetails: customerDetails) }
     }
 
-    package func sheetDidSelectSavedCard(_ card: SavedCard) {
-        run { await self.session.submitSavedCard(cardId: card.id, presenter: self) }
+    package func sheetDidSelectSavedCard(_ card: SavedCard, customerDetails: CustomerDetails?) {
+        run { await self.session.submitSavedCard(cardId: card.id, presenter: self, customerDetails: customerDetails) }
+    }
+
+    package func sheetDidTapPayWithCrypto(customerDetails: CustomerDetails?) {
+        run { await self.session.submitCrypto(presenter: self, customerDetails: customerDetails) }
+    }
+
+    package func sheetDidTapPersonalDetails() {
+        guard let sheetVC else { return }
+        let details = PersonalDetailsFlow.make(
+            config: config,
+            visibility: sheetVC.customerDetailsVisibility,
+            progress: sheetVC.personalDetailsProgress,
+            onFinished: { [weak sheetVC] in
+                sheetVC?.hidePersonalDetails(refreshRow: true)
+            }
+        )
+        details.showsFooterHairline = true
+        let width = sheetVC.view.bounds.width > 0 ? sheetVC.view.bounds.width : UIScreen.main.bounds.width
+        details.prepareForPresentation(width: width)
+        sheetVC.showPersonalDetails(details)
     }
 
     package func sheetDidTapApplePay() {
@@ -229,10 +257,14 @@ package final class PaymentSheetCoordinator: NSObject, PaymentSheetViewControlle
 
     // MARK: - ThreeDSPresenter
 
-    package func presentThreeDS(url: URL) async -> ThreeDSChallengeEnd {
-        let session = ThreeDSSafariController(locale: config.options.locale)
+    package func presentThreeDS(url: URL, isCrypto: Bool) async -> ThreeDSChallengeEnd {
+        let session = ThreeDSSafariController(locale: config.options.locale, isCrypto: isCrypto)
         threeDSSession = session
-        return await session.present(url: url, from: sheetVC)
+        let end = await session.present(url: url, from: sheetVC)
+        if case .userCanceled = end {
+            sheetVC?.setAwaitingCancelCheck(true)
+        }
+        return end
     }
 
     package func dismissThreeDS() {
@@ -240,6 +272,18 @@ package final class PaymentSheetCoordinator: NSObject, PaymentSheetViewControlle
             self.threeDSSession?.dismiss()
             self.threeDSSession = nil
         }
+    }
+}
+
+extension PaymentSheetCoordinator: UINavigationControllerDelegate {
+    package func navigationController(
+        _ navigationController: UINavigationController,
+        willShow viewController: UIViewController,
+        animated: Bool
+    ) {
+        guard !animated, let provider = viewController as? PaymentSheetHeightProviding else { return }
+        sheetTransitioningDelegate?.heightProvider = provider
+        sheetTransitioningDelegate?.presentationController?.updateLayout(animated: false)
     }
 }
 

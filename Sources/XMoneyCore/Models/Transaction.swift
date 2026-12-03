@@ -74,10 +74,25 @@ public struct TransactionCustomer: Equatable, Sendable {
     }
 }
 
+/// Status of the provider payment behind a crypto transaction.
+public enum TransactionCryptoStatus: String, Equatable, Sendable {
+    /// The payment failed or was not completed; the customer can pay again.
+    case requiresPaymentMethod = "requires_payment_method"
+    case requiresConfirmation = "requires_confirmation"
+    /// Waiting for the customer to pay from their wallet.
+    case requiresAction = "requires_action"
+    /// The customer submitted the payment on-chain; waiting for its confirmation.
+    case processing
+    case succeeded
+    case canceled
+}
+
 /// Non-sensitive transaction details returned after a successful payment.
 public struct Transaction: Equatable, Sendable {
     public let id: String?
     public let status: String?
+    /// Set for crypto payments only. `nil` when the API omits it or sends an unknown value.
+    public let cryptoTransactionStatus: TransactionCryptoStatus?
     public let amount: String?
     public let currencyKey: String?
     public let amountInEuro: String?
@@ -101,10 +116,12 @@ public struct Transaction: Equatable, Sendable {
         amountInEuro: String? = nil,
         externalOrderId: String? = nil,
         description: String? = nil,
-        customerData: TransactionCustomer? = nil
+        customerData: TransactionCustomer? = nil,
+        cryptoTransactionStatus: TransactionCryptoStatus? = nil
     ) {
         self.id = id
         self.status = status
+        self.cryptoTransactionStatus = cryptoTransactionStatus
         self.amount = amount
         self.currencyKey = currencyKey
         self.amountInEuro = amountInEuro
@@ -122,5 +139,8 @@ public struct Transaction: Equatable, Sendable {
         externalOrderId = map["externalOrderId"] as? String
         description = map["description"] as? String
         customerData = (map["customerData"] as? [String: Any]).map { TransactionCustomer(apiMap: $0) }
+        cryptoTransactionStatus = (map["cryptoTransactionStatus"] as? String).flatMap {
+            TransactionCryptoStatus(rawValue: $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        }
     }
 }

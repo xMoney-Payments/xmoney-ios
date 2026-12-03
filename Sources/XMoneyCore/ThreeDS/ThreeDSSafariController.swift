@@ -38,6 +38,7 @@ package final class ThreeDSSafariController: NSObject, SFSafariViewControllerDel
     private let resume = ThreeDSResume<ThreeDSChallengeEnd>()
     private let stateLock = NSLock()
     private let locale: String
+    private let isCrypto: Bool
     private weak var host: UIViewController?
     private var safari: SFSafariViewController?
     private var handoffController: ThreeDSBankHandoffViewController?
@@ -47,8 +48,9 @@ package final class ThreeDSSafariController: NSObject, SFSafariViewControllerDel
     private var backgrounded = false
     private var didStart = false
 
-    package init(locale: String) {
+    package init(locale: String, isCrypto: Bool = false) {
         self.locale = locale
+        self.isCrypto = isCrypto
         super.init()
     }
 
@@ -167,8 +169,8 @@ package final class ThreeDSSafariController: NSObject, SFSafariViewControllerDel
     private func confirmOpenExternally(_ url: URL, over controller: UIViewController) {
         guard !isProgrammaticDismiss() else { return }
         let alert = UIAlertController(
-            title: Strings.text("threeds.openBankApp.title", locale: locale),
-            message: Strings.text("threeds.openBankApp.message", locale: locale),
+            title: Strings.text(isCrypto ? "threeds.openWallet.title" : "threeds.openBankApp.title", locale: locale),
+            message: Strings.text(isCrypto ? "threeds.openWallet.message" : "threeds.openBankApp.message", locale: locale),
             preferredStyle: .alert
         )
         alert.addAction(UIAlertAction(
@@ -219,7 +221,7 @@ package final class ThreeDSSafariController: NSObject, SFSafariViewControllerDel
         guard !isProgrammaticDismiss(), handoffController == nil else { return }
         setBankHandoff(true)
         stopObservingBackground()
-        let waiting = ThreeDSBankHandoffViewController(locale: locale)
+        let waiting = ThreeDSBankHandoffViewController(locale: locale, isCrypto: isCrypto)
         waiting.onCancel = { [weak self] in
             self?.cancelBankHandoff()
         }

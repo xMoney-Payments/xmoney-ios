@@ -50,6 +50,15 @@ final class ThreeDSSafariControllerTests: XCTestCase {
         XCTAssertTrue(texts.contains(Strings.text("threeds.bankHandoff.title", locale: "ro")))
         XCTAssertFalse(texts.contains(Strings.text("threeds.bankHandoff.title", locale: "en")))
     }
+
+    func testCryptoHandoffScreenUsesWalletWording() {
+        let screen = ThreeDSBankHandoffViewController(locale: "en", isCrypto: true)
+        screen.loadViewIfNeeded()
+
+        let texts = screen.view.allLabels.compactMap(\.text)
+        XCTAssertTrue(texts.contains(Strings.text("threeds.walletHandoff.title", locale: "en")))
+        XCTAssertFalse(texts.contains(Strings.text("threeds.bankHandoff.title", locale: "en")))
+    }
 }
 
 private class DismissSpy: UIViewController {
