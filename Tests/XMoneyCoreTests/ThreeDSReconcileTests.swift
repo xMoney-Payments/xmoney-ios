@@ -2,6 +2,14 @@ import Foundation
 import XCTest
 @testable import XMoneyCore
 
+private actor FetchCounter {
+    private var count = 0
+    func next() -> Int {
+        count += 1
+        return count
+    }
+}
+
 final class ThreeDSReconcileTests: XCTestCase {
     func testRequireTransactionIdReturnsId() throws {
         XCTAssertEqual(try requireTransactionIdForThreeDS("tx-1"), "tx-1")
@@ -89,6 +97,129 @@ final class ThreeDSReconcileTests: XCTestCase {
             graceNanoseconds: 2_000_000_000
         )
         XCTAssertEqual(result.status, .complete)
+    }
+
+    func testSoftCancelImmediateProcessingReturnsProcessingWithoutWaiting() async {
+        let poll = Task<EngineResult, Error> {
+            try await Task.sleep(nanoseconds: 10_000_000_000)
+            return EngineResult(status: .complete, transaction: nil, errorCode: nil, errorMessage: nil)
+        }
+        let started = Date()
+        let result = await reconcileCanceledThreeDS(
+            fetchTransaction: {
+                Transaction(id: "t1", status: "in-progress", cryptoTransactionStatus: .processing)
+            },
+            pollTask: poll,
+            graceNanoseconds: 5_000_000_000
+        )
+        XCTAssertEqual(result.status, .processing)
+        XCTAssertEqual(result.transaction?.id, "t1")
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2.0)
+        XCTAssertTrue(poll.isCancelled)
+    }
+
+    func testSoftCancelCompleteWinsOverProcessing() async {
+        let poll = Task<EngineResult, Error> {
+            try await Task.sleep(nanoseconds: 10_000_000_000)
+            return EngineResult(status: .complete, transaction: nil, errorCode: nil, errorMessage: nil)
+        }
+        let result = await reconcileCanceledThreeDS(
+            fetchTransaction: {
+                Transaction(id: "t1", status: "complete-ok", cryptoTransactionStatus: .processing)
+            },
+            pollTask: poll,
+            graceNanoseconds: 5_000_000_000
+        )
+        XCTAssertEqual(result.status, .complete)
+    }
+
+    func testSoftCancelNonProcessingCryptoStatusStillCanceled() async {
+        let poll = Task<EngineResult, Error> {
+            try await Task.sleep(nanoseconds: 10_000_000_000)
+            return EngineResult(status: .complete, transaction: nil, errorCode: nil, errorMessage: nil)
+        }
+        let result = await reconcileCanceledThreeDS(
+            fetchTransaction: {
+                Transaction(id: "t1", status: "pending", cryptoTransactionStatus: .requiresAction)
+            },
+            pollTask: poll,
+            graceNanoseconds: 50_000_000
+        )
+        XCTAssertEqual(result.status, .canceled)
+        XCTAssertNil(result.transaction)
+    }
+
+    func testSoftCancelProcessingAfterGraceRefetchReturnsProcessing() async {
+        let poll = Task<EngineResult, Error> {
+            try await Task.sleep(nanoseconds: 10_000_000_000)
+            return EngineResult(status: .complete, transaction: nil, errorCode: nil, errorMessage: nil)
+        }
+        let calls = FetchCounter()
+        let result = await reconcileCanceledThreeDS(
+            fetchTransaction: {
+                if await calls.next() == 1 {
+                    return Transaction(id: "t1", status: "pending", cryptoTransactionStatus: .requiresAction)
+                }
+                return Transaction(id: "t1", status: "pending", cryptoTransactionStatus: .processing)
+            },
+            pollTask: poll,
+            graceNanoseconds: 50_000_000
+        )
+        XCTAssertEqual(result.status, .processing)
+        XCTAssertEqual(result.transaction?.cryptoTransactionStatus, .processing)
+    }
+
+    func testSoftCancelSucceededCryptoStatusIsReportedAsProcessing() async {
+        let poll = Task<EngineResult, Error> {
+            try await Task.sleep(nanoseconds: 10_000_000_000)
+            return EngineResult(status: .complete, transaction: nil, errorCode: nil, errorMessage: nil)
+        }
+        let result = await reconcileCanceledThreeDS(
+            fetchTransaction: {
+                Transaction(id: "t1", status: "pending", cryptoTransactionStatus: .succeeded)
+            },
+            pollTask: poll,
+            graceNanoseconds: 50_000_000
+        )
+        XCTAssertEqual(result.status, .processing)
+    }
+
+    func testCryptoFallbackIgnoresTransfersThatAreNotOnChain() {
+        let statuses: [TransactionCryptoStatus?] = [nil, .requiresPaymentMethod, .requiresConfirmation, .requiresAction, .canceled]
+        for status in statuses {
+            let tx = Transaction(id: "t1", status: "pending", cryptoTransactionStatus: status)
+            XCTAssertNil(cryptoFallbackResult(tx))
+        }
+    }
+
+    func testHangingFirstReadDoesNotHoldTheCancel() async {
+        let poll = Task<EngineResult, Error> {
+            try await Task.sleep(nanoseconds: 10_000_000_000)
+            return EngineResult(status: .complete, transaction: nil, errorCode: nil, errorMessage: nil)
+        }
+        let started = Date()
+        let result = await reconcileCanceledThreeDS(
+            fetchTransaction: {
+                try await Task.sleep(nanoseconds: 60_000_000_000)
+                return Transaction(id: "t1", status: "pending")
+            },
+            pollTask: poll,
+            graceNanoseconds: 50_000_000,
+            fetchTimeoutNanoseconds: 50_000_000
+        )
+        XCTAssertEqual(result.status, .canceled)
+        // Two bounded reads plus the grace, far under the 60 s hang.
+        XCTAssertLessThan(Date().timeIntervalSince(started), 1.0)
+    }
+
+    func testBoundedFetchGivesUpWhenTheReadHangs() async {
+        let started = Date()
+        let tx = await fetchTransactionBounded({
+            try await Task.sleep(nanoseconds: 10_000_000_000)
+            return Transaction(id: "t1", status: "pending")
+        }, timeoutNanoseconds: 50_000_000)
+        XCTAssertNil(tx)
+        XCTAssertLessThan(Date().timeIntervalSince(started), 2.0)
     }
 
     func testSoftCancelImmediateFetchFailsFallsThroughToGrace() async {

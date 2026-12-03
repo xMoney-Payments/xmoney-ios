@@ -4,7 +4,7 @@
 
 | Version | Supported |
 | ------- | --------- |
-| 1.0.x   | Yes       |
+| 1.x     | Yes       |
 
 ## Reporting a vulnerability
 
@@ -38,6 +38,6 @@ Native card entry collects PAN + CVV in memory and sends them over HTTPS to xMon
 
 ## TLS / certificate pinning
 
-All SDK network calls use HTTPS to hardcoded xMoney hosts only (no cleartext, no merchant-supplied base URLs).
+SDK API calls use HTTPS to fixed xMoney hosts (no cleartext, no merchant-supplied base URLs). 3DS challenge and crypto payment pages are https URLs supplied by the xMoney API and opened in Safari (`SFSafariViewController`); their hosts are not allowlisted.
 
-Certificate pinning is **not** implemented in the SDK. For v1.0.x we **accept** the residual risk that a compromised device trust store could enable MITM. Revisit pinning if the threat model or merchant compliance requirements change.
+Certificate pinning is **not** implemented in the SDK. For 1.x we **accept** the residual risk that a compromised device trust store could enable MITM. Revisit pinning if the threat model or merchant compliance requirements change.

@@ -16,6 +16,8 @@ XMoneyPaymentSheet ──► XMoneyPaymentElement ──► XMoneyCore
 
 `XMoneyPaymentElement` does not pull in Apple Pay. Link `XMoneyApplePay` next to it if the embedded form should offer a wallet button, and call `ApplePay.register()` before `prepare`. Payment Sheet registers Apple Pay itself.
 
+Crypto is part of Payment Sheet and Payment Element. Turn it on with `paymentMethods.crypto.enabled`.
+
 ## Requirements
 
 - iOS 15.0+
@@ -24,12 +26,12 @@ XMoneyPaymentSheet ──► XMoneyPaymentElement ──► XMoneyCore
 
 ## Installation
 
-Latest release: **`1.1.1`**
+Latest release: **`1.2.0`**
 
 ### Swift Package Manager
 
 ```swift
-.package(url: "https://github.com/xMoney-Payments/xmoney-ios.git", from: "1.1.1")
+.package(url: "https://github.com/xMoney-Payments/xmoney-ios.git", from: "1.2.0")
 ```
 
 Link `XMoneyPaymentSheet` for the drop-in (includes Element + Apple Pay). Or pick surfaces: `XMoneyPaymentElement`, `XMoneyApplePay`.
@@ -46,12 +48,19 @@ CocoaPods compiles every subspec into one module. Always `import XMoneyPaymentSh
 
 Put only a **publishable** `publicKey` (`pk_test_…` / `pk_live_…`) in the app. Create orders on **your server**. Never ship a secret API key.
 
+## Upgrading from 1.1
+
+1.2.0 changes the public API. The migration steps are in [CHANGELOG.md](CHANGELOG.md).
+
+- `PaymentConfig.Appearance` replaces `AppearanceConfig`. `colors`, `shapes`, `primaryButton`, `font.scale`, `options.style`, and `updateStyle` are removed.
+- `PaymentResult` has a new `.processing(Transaction)` case. `PaymentError` has a new `.customerDetailsInvalid(String)` case (`CUSTOMER_DETAILS_INVALID`). `PaymentError.invalidCustomerDetails` is the static instance for the generic message; `== .invalidCustomerDetails` does not cover every message. Add the result case and the error case to exhaustive `switch` statements.
+
 ## Checkout flow
 
 1. Your backend creates an order and returns `payload` + `checksum`.
 2. The app builds a `PaymentIntent` from those two values.
 3. You present Sheet, mount Element, or show Apple Pay.
-4. The SDK fetches the session token and collects payment. A card 3DS challenge stays open in an `SFSafariViewController` until polling sees a completed payment. The merchant return URL is not used. Apple Pay authentication stays in the Apple Pay sheet.
+4. The SDK fetches the session token and collects payment. A card 3DS challenge, and the hosted crypto page after Continue, stay open in an `SFSafariViewController` until polling sees a completed payment. The merchant return URL is not used. Apple Pay authentication stays in the Apple Pay sheet.
 5. You handle `PaymentResult`. Session tokens are never passed by the merchant.
 
 ```swift
@@ -69,6 +78,7 @@ Every surface delivers the same type:
 switch result {
 case .complete(let transaction): // paid
 case .failed(let error):         // error.code / error.message
+case .processing(let transaction): // crypto transfer on-chain, awaiting confirmation; order consumed
 case .canceled:                  // user dismissed; no error payload
 }
 ```
@@ -132,6 +142,8 @@ Order checksums are **one-shot**. After a consumed result the bound order cannot
 | ------------------------------------------------- | --------------- | -------------------------------------------- |
 | `.complete`                                       | Yes             | New `PaymentIntent` for another payment      |
 | `.failed`                                         | Yes             | New `PaymentIntent`                          |
+| `.failed` before anything was sent (Payment Element and Apple Pay only: `CUSTOMER_DETAILS_INVALID`, crypto refused for the order, a field that cannot be encoded, which arrives as `NETWORK_ERROR`) | No | Check `isOrderConsumed`. If it is `false`, fix the input and pay again with the **same** intent. Payment Sheet does not return this result: it stays open and shows the error |
+| `.processing` (crypto, awaiting confirmation)     | Yes             | Poll the transaction from your backend; no retry |
 | `.canceled` **after** pay / 3DS started           | Yes             | New `PaymentIntent`                          |
 | Sheet closed **before** pay (header, drag, scrim) | No              | Present the **same** intent again            |
 | Apple Pay dismissed **before** authorization      | No              | Present / tap again with the **same** intent |
@@ -203,7 +215,7 @@ view.addSubview(element)
 try await element.prepare(intent: intent)
 ```
 
-After `.complete` / `.failed` / post-submit `.canceled`, hide the element (or prepare a new intent). Pre-pay cancel does not consume — keep it mounted.
+After `.complete` / `.processing` / post-submit `.canceled`, or a `.failed` that consumed the order (`isOrderConsumed`), hide the element (or prepare a new intent). Pre-pay cancel does not consume — keep it mounted.
 
 SwiftUI: `PaymentElementView(payment:intent:onEvent:)`.
 
@@ -233,11 +245,10 @@ Copy-paste sample: [`UpdateOrderSampleView.swift`](Examples/Example/Advanced/Upd
 
 ### Live appearance
 
-Keep `EmbeddedPayment` across appearance changes. Call `updateAppearance` / `updateStyle` / `updateLocale` / `updateWalletAppearance` instead of recreating `PaymentConfig`:
+Keep `EmbeddedPayment` across appearance changes. Call `updateAppearance` / `updateLocale` / `updateWalletAppearance` instead of recreating `PaymentConfig`:
 
 ```swift
 embedded.updateAppearance(appearance)
-embedded.updateStyle(style)
 embedded.updateWalletAppearance(wallet)
 embedded.updateLocale(locale)
 ```
@@ -267,7 +278,7 @@ let element = PaymentElement(payment: embedded) { event in
 embedded.confirm() // or element.confirm()
 ```
 
-`confirm()` submits the currently selected method (new card or saved card). Apple Pay still uses the wallet button. `isInteractionEnabled` is false during `updateOrder` and while a charge is in flight. `EmbeddedEvent.processing` is the in-flight charge only.
+`confirm()` submits the currently selected method (new card, saved card, or crypto). Apple Pay still uses the wallet button. `isInteractionEnabled` is false during `updateOrder` and while a charge is in flight. `EmbeddedEvent.processing` is the in-flight charge only.
 
 Copy-paste sample: [`EmbeddedPaymentSampleView.swift`](Examples/Example/Samples/EmbeddedPaymentSampleView.swift) · Merchant CTA: [`MerchantPayButtonSampleView.swift`](Examples/Example/Advanced/MerchantPayButtonSampleView.swift) · Update order: [`UpdateOrderSampleView.swift`](Examples/Example/Advanced/UpdateOrderSampleView.swift)
 
@@ -328,6 +339,22 @@ Pre-auth dismiss delivers `.canceled` and does **not** consume. Present or tap a
 
 Copy-paste sample: [`ApplePaySampleView.swift`](Examples/Example/Samples/ApplePaySampleView.swift)
 
+## Crypto
+
+Off until `paymentMethods.crypto.enabled`. There is no separate module.
+
+```swift
+paymentMethods: .init(
+    crypto: .init(enabled: true)
+)
+```
+
+Continue opens the hosted crypto page in an `SFSafariViewController` and polls to the same `PaymentResult`. It sends customer details when `customerDetails.card` is on. Closing the page after Continue has started consumes the order.
+
+Crypto is offered only for purchase orders in auth-and-capture mode. The option is hidden for verify-card, recurring, and auth-only orders, because the backend rejects crypto for them. A direct crypto confirm for such an order is refused without consuming it.
+
+**Crypto results** — The hosted page keeps the shopper until the payment is final, which takes about 30 seconds to 5 minutes. The payment webhook is the source of truth. If the shopper closes the page, the SDK checks the payment (about 4 seconds after Close, 30 seconds after a wallet app took over) and then reports `canceled`. If `Transaction.cryptoTransactionStatus` is `.processing` (or `.succeeded` before the transaction is final) at that check, or when waiting for the result times out or fails while the transfer is `.processing` (the shopper submitted the transfer on-chain and it is waiting for confirmation), the SDK reports `.processing(Transaction)` instead and consumes the order. The SDK stops there. Your backend polls the transaction (or waits for the webhook) for the final result. A `canceled` result can still settle later if the transfer started after the check, so confirm the order from your backend.
+
 ## Configuration
 
 ```swift
@@ -337,7 +364,8 @@ PaymentConfig(
         applePay: .init(
             enabled: true,
             appearance: .init(color: .black, radius: 12, type: .pay)
-        )
+        ),
+        crypto: .init(enabled: true)
     ),
     card: .init(
         savedCards: .init(enabled: true, optInVisible: true),
@@ -350,10 +378,10 @@ PaymentConfig(
     ),
     options: .init(
         locale: "en-US",    // UI language + pay-button amount punctuation
-        style: .automatic,
         appearance: .init(
-            borderRadius: 12,  // card fields + methods container
-            primaryButton: .init(borderRadius: 12)
+            colorScheme: .automatic,
+            brandColor: .init(hex: "#1D4ED8"),
+            shape: .init(corners: .custom(12), pillButtons: false)
         )
     )
 )
@@ -370,9 +398,27 @@ PaymentConfig(
 
 Pay uses current field validity. Cardholder name is always collected.
 
-**Appearance** — pass `colorsLight` / `colorsDark` so the form matches your chrome. Card fields (condensed box and spaced inputs) use `appearance.borderRadius` (default 16 pt), `appearance.borderWidth`, and `colors.componentBorder`. The methods container shares the radius (omit-default 20 pt). Pay button radius comes from `appearance.primaryButton.borderRadius` (default a pill, `9999`). Pass `12` for a squircle. On a mounted Element, call `updateAppearance` / `updateStyle` / `updateWalletAppearance`. See [`exampleAppearance()`](Examples/Example/SampleHelpers.swift) for a copy-paste palette.
+**Appearance** — set `brandColor`, `accentColor`, `backgroundColor`, and `neutralTint` (one hex color or a light/dark pair). The pay button uses `brandColor`. Other unset colors are derived. `overrides` (`onBrandColor`, `textColor`, `linkColor`, `borderColor`, `componentColor`, `selectedColor`, `secondaryButtonColor`) are painted as sent. `borders.width` is the idle field stroke, from 0 to 4, default 1. `typography.fontFamily` is a face the app has already registered. `shape.corners` is `sharp`, `default`, `rounded`, or a number from 0 to 24; the methods container defaults to 24. `shape.pillButtons` keeps the pay button fully round. `colorScheme` is `automatic`, `light`, or `dark`. On a mounted Element, call `updateAppearance` / `updateWalletAppearance`. See [`exampleAppearance()`](Examples/Example/SampleHelpers.swift).
 
 **Locale** — `options.locale` sets UI copy and pay-button amount punctuation. Supported languages: `en`, `el`, `ro`, `bg`, `hu`, `pl`. Region tags (`en-US`, `pl-PL`) work; unknown languages fall back to English.
+
+## Customer details
+
+`customerDetails` asks the shopper for the fields your account requires. Pass `fields` to replace that list; a flag left off is not collected. The list is requested once more after a short pause if the first attempt fails. If it still cannot be loaded, no customer details are collected and payment proceeds. `defaultValues` prefills the card form. Blank text and values that are not in the country, region, or phone lists are ignored. Apple Pay does not use them.
+
+```swift
+PaymentConfig(
+    publicKey: "pk_test_…",
+    customerDetails: .init(
+        card: true,
+        applePay: true,
+        fields: .init(fullName: true, email: true, address: true),
+        defaultValues: .init(fullName: "Jane Doe", email: "jane@example.com", country: "US", region: "CA")
+    )
+)
+```
+
+Card, saved-card, and crypto Pay stay blocked until those fields are valid when `customerDetails.card` is on. If details still fail validation at submit, the payment fails with `.customerDetailsInvalid` (`CUSTOMER_DETAILS_INVALID`). `PaymentError.invalidCustomerDetails` is that error's generic message. The order is not consumed. Payment Sheet does not report this failure to you: it stays open and shows the message. A phone number pasted or autofilled with a `+` sets the country picker and keeps the national digits. Apple Pay contacts are only checked for missing required fields; a missing field is shown inside the Apple Pay sheet. An embedded `PaymentElement` shows the page in place and reports the new height through `onContentSizeChange`. Apple Pay requests the matching contact fields and sends them with the payment.
 
 ## Card holder verification
 
@@ -399,7 +445,7 @@ Use only these merchant-facing types:
 | --------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Config / models | `PaymentConfig` and nested options, `PaymentIntent` / `OrderCredentials` / `OrderPayload` / `OrderChecksum`, `PaymentResult`, `PaymentError`, `Transaction`                        |
 | Payment Sheet   | `PaymentSheet`, `.paymentSheet`, `PaymentSheetEvent`                                                                                                                               |
-| Payment Element | `PaymentElement`, `PaymentElementView`, `EmbeddedPayment` (`updateOrder`, `confirm`, `updateAppearance`, `updateStyle`, `updateLocale`, `updateWalletAppearance`), `EmbeddedEvent` |
+| Payment Element | `PaymentElement`, `PaymentElementView`, `EmbeddedPayment` (`updateOrder`, `confirm`, `updateAppearance`, `updateLocale`, `updateWalletAppearance`), `EmbeddedEvent` |
 | Apple Pay       | `ApplePay` (`availability`, `present`, `updateOrder`, `dismiss`), `ApplePayAvailability`, `ApplePayButton`, `ApplePayButtonView`, `ApplePayEvent`                                  |
 
 Everything else (HTTP, services, 3DS host, form views, theme helpers) is library-internal.

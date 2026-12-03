@@ -257,6 +257,7 @@ final class PaymentSessionTests: XCTestCase {
         XCTAssertFalse(state.applePayAvailable)
         XCTAssertFalse(state.applePayReady)
         XCTAssertFalse(state.nameCheckValidationEnabled)
+        XCTAssertFalse(state.cryptoEnabled)
     }
 
     func testCancelledBindStopsInFlightSecondaryRequests() async throws {

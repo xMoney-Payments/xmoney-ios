@@ -13,10 +13,16 @@ final class ApiResponseModelsTests: XCTestCase {
             "whitelabelPaymentForm": false,
             "checkNameWithoutSaveCard": true,
             "nameCheckValidationEnabled": true,
+            "cryptoEnabled": true,
         ])
         XCTAssertFalse(config.whitelabelPaymentForm)
         XCTAssertTrue(config.checkNameWithoutSaveCard)
         XCTAssertTrue(config.nameCheckValidationEnabled)
+        XCTAssertTrue(config.cryptoEnabled)
+
+        let missing = SiteConfig(apiMap: [:])
+        XCTAssertFalse(missing.cryptoEnabled)
+        XCTAssertFalse(SiteConfig(apiMap: ["cryptoEnabled": false]).cryptoEnabled)
     }
 
     func testSavedCardsResponseParsesApiShape() {
@@ -85,6 +91,33 @@ final class ApiResponseModelsTests: XCTestCase {
         XCTAssertEqual(params.merchantCountry, "RO")
         XCTAssertNil(params.merchantOrigin)
         XCTAssertEqual(params.supportedNetworks, ["MASTERCARD", "VISA"])
+    }
+
+    func testTransactionParsesCryptoTransactionStatus() {
+        for status in [
+            "requires_payment_method", "requires_confirmation", "requires_action",
+            "processing", "succeeded", "canceled",
+        ] {
+            let tx = Transaction(apiMap: ["id": 1, "cryptoTransactionStatus": status])
+            XCTAssertEqual(tx.cryptoTransactionStatus?.rawValue, status)
+        }
+        XCTAssertEqual(
+            Transaction(apiMap: ["id": 1, "cryptoTransactionStatus": "processing"]).cryptoTransactionStatus,
+            .processing
+        )
+    }
+
+    func testTransactionCryptoStatusIgnoresCaseAndWhitespace() {
+        XCTAssertEqual(
+            Transaction(apiMap: ["id": 1, "cryptoTransactionStatus": " PROCESSING "]).cryptoTransactionStatus,
+            .processing
+        )
+    }
+
+    func testTransactionIgnoresMissingOrUnknownCryptoTransactionStatus() {
+        XCTAssertNil(Transaction(apiMap: ["id": 1]).cryptoTransactionStatus)
+        XCTAssertNil(Transaction(apiMap: ["id": 1, "cryptoTransactionStatus": "mystery"]).cryptoTransactionStatus)
+        XCTAssertNil(Transaction(apiMap: ["id": 1, "cryptoTransactionStatus": NSNull()]).cryptoTransactionStatus)
     }
 
     func testTransactionParsesFullApiShape() {
@@ -239,10 +272,10 @@ final class ApiResponseModelsTests: XCTestCase {
 
     func testParseAcceptsHttpsThreeDSURL() throws {
         let parsed = try makePaymentService().parse(threeDSResponse(url: "https://acs.example/challenge"))
-        guard case let .needs3DS(url) = parsed.submission else {
+        guard case let .needs3DS(challenge) = parsed.submission else {
             return XCTFail("expected needs3DS")
         }
-        XCTAssertEqual(url.absoluteString, "https://acs.example/challenge")
+        XCTAssertEqual(challenge.url.absoluteString, "https://acs.example/challenge")
     }
 
     func testParseRejectsNonHttpsThreeDSURL() {
@@ -251,6 +284,223 @@ final class ApiResponseModelsTests: XCTestCase {
             XCTAssertEqual(paymentError?.code, "THREE_DS_ERROR")
             XCTAssertEqual(paymentError?.message, "Missing 3DS URL")
         }
+    }
+
+    func testParseAcceptsStringSuccessCode() throws {
+        let parsed = try makePaymentService().parse(ConfirmPaymentResponse(apiMap: [
+            "code": "201",
+            "message": "Created",
+            "data": [
+                "transactionId": 728772,
+                "isRedirect": true,
+                "redirect": [
+                    "url": "https://pm-redirects.stripe.com/authorize/example",
+                    "formMethod": "GET",
+                ],
+            ],
+        ]))
+        guard case .needs3DS = parsed.submission else {
+            return XCTFail("expected needs3DS")
+        }
+        XCTAssertEqual(parsed.transactionId, "728772")
+    }
+
+    func testParseTreatsCryptoRedirectAsThreeDS() throws {
+        let cryptoURL = "https://pay.example/crypto"
+        let parsed = try makePaymentService().parse(ConfirmPaymentResponse(apiMap: [
+            "code": 201,
+            "message": "Created",
+            "data": [
+                "orderId": 201342,
+                "transactionId": 728772,
+                "is3d": 1,
+                "isRedirect": true,
+                "redirect": [
+                    "url": cryptoURL,
+                    "formMethod": "GET",
+                    "params": [String: Any](),
+                ],
+                "customerId": 63393,
+            ],
+        ]))
+        guard case let .needs3DS(challenge) = parsed.submission else {
+            return XCTFail("expected needs3DS")
+        }
+        XCTAssertEqual(challenge.url.absoluteString, cryptoURL)
+        XCTAssertEqual(parsed.transactionId, "728772")
+    }
+
+    func testParseAppendsGatewayRedirectParamsForGet() throws {
+        let parsed = try makePaymentService().parse(ConfirmPaymentResponse(apiMap: [
+            "code": 201,
+            "data": [
+                "transactionId": "5",
+                "isRedirect": true,
+                "redirect": [
+                    "url": "https://gateway.example/authorize?a=1",
+                    "formMethod": "get",
+                    "params": ["b": "2"],
+                ],
+            ],
+        ]))
+        guard case let .needs3DS(challenge) = parsed.submission else {
+            return XCTFail("expected needs3DS")
+        }
+        XCTAssertEqual(challenge.url.absoluteString, "https://gateway.example/authorize?a=1&b=2")
+    }
+
+    func testParseRejectsPostGatewayRedirect() {
+        let response = ConfirmPaymentResponse(apiMap: [
+            "code": 201,
+            "data": [
+                "transactionId": 5,
+                "isRedirect": true,
+                "redirect": ["url": "https://acs.example/challenge", "formMethod": "POST"],
+            ],
+        ])
+        XCTAssertThrowsError(try makePaymentService().parse(response)) { error in
+            XCTAssertEqual((error as? PaymentError)?.code, "THREE_DS_ERROR")
+        }
+    }
+
+    func testParseCheckoutGooglePayPendingRedirectUsesFlowURL() throws {
+        let parsed = try makePaymentService().parse(ConfirmPaymentResponse(apiMap: [
+            "code": 200,
+            "status": "Request Completed",
+            "data": [
+                "transaction": [
+                    "transactionId": 726612,
+                    "status": "pending-redirect",
+                    "responseStatus": "3d-pending",
+                    "is3d": 1,
+                    "redirectUrl": "https://xmoney.uat.radarpayment.online/payment/rest/getwhitepageurl.do?mdOrder=abc",
+                    "redirectParams": ["paReq": "White page paReq"],
+                    "redirectMethod": "POST",
+                ],
+                "orderRequest": ["processing": ["backUrl": "https://merchant.example/inline-checkout"]],
+                "result": "encoded-result",
+                "threeDSFlowUrl": "https://secure-stage.xmoney.com/secure/three-d-s-flow?cartId=abc",
+            ],
+        ]))
+        guard case let .needs3DS(challenge) = parsed.submission else {
+            return XCTFail("expected needs3DS")
+        }
+        XCTAssertEqual(challenge.url.absoluteString, "https://secure-stage.xmoney.com/secure/three-d-s-flow?cartId=abc")
+        XCTAssertEqual(parsed.transactionId, "726612")
+    }
+
+    func testParseMissingCodeWithoutRedirectIsInvalid() {
+        XCTAssertThrowsError(try makePaymentService().parse(ConfirmPaymentResponse(apiMap: [
+            "data": ["transactionId": 9],
+        ]))) { error in
+            XCTAssertEqual((error as? PaymentError)?.code, "PAYMENT_ERROR")
+        }
+    }
+
+    func testParseNonHttpsRedirectStillThrowsThreeDS() {
+        XCTAssertThrowsError(try makePaymentService().parse(ConfirmPaymentResponse(apiMap: [
+            "code": 201,
+            "data": ["transactionId": 7, "is3d": 1, "isRedirect": true, "redirectUrl": "http://acs.example/challenge"],
+        ]))) { error in
+            XCTAssertEqual((error as? PaymentError)?.code, "THREE_DS_ERROR")
+        }
+    }
+
+    func testParseApprovedWithBackURLPollsTheTransaction() throws {
+        let parsed = try makePaymentService().parse(ConfirmPaymentResponse(apiMap: [
+            "code": 200,
+            "data": [
+                "transaction": ["transactionId": 55, "status": "approved", "responseStatus": "complete-ok"],
+                "orderRequest": ["processing": ["backUrl": "https://merchant.example/return"]],
+                "result": "enc",
+            ],
+        ]))
+        guard case let .redirect(url) = parsed.submission else {
+            return XCTFail("expected back URL redirect")
+        }
+        XCTAssertTrue(url.absoluteString.contains("status=complete-ok"))
+        XCTAssertEqual(parsed.transactionId, "55")
+    }
+
+    func testParseIs3dWithoutURLFallsBackToPolling() throws {
+        let parsed = try makePaymentService().parse(ConfirmPaymentResponse(apiMap: [
+            "code": 201,
+            "data": ["transactionId": 77, "is3d": 1],
+        ]))
+        guard case let .transaction(id) = parsed.submission else {
+            return XCTFail("expected transaction polling")
+        }
+        XCTAssertEqual(id, "77")
+        XCTAssertEqual(parsed.transactionId, "77")
+    }
+
+    func testParseRedirectWithBlankURLFallsBackToPolling() throws {
+        let parsed = try makePaymentService().parse(ConfirmPaymentResponse(apiMap: [
+            "code": 201,
+            "data": [
+                "transactionId": 78,
+                "isRedirect": true,
+                "redirect": ["url": "  ", "formMethod": "GET"],
+            ],
+        ]))
+        guard case .transaction = parsed.submission else {
+            return XCTFail("expected transaction polling")
+        }
+    }
+
+    func testParseIs3dWithoutURLUsesBackURLBeforePolling() throws {
+        let parsed = try makePaymentService().parse(ConfirmPaymentResponse(apiMap: [
+            "code": 201,
+            "data": [
+                "transactionId": 79,
+                "is3d": true,
+                "orderRequest": ["processing": ["backUrl": "https://merchant.example/return"]],
+            ],
+        ]))
+        guard case let .redirect(url) = parsed.submission else {
+            return XCTFail("expected back URL redirect")
+        }
+        XCTAssertTrue(url.absoluteString.hasPrefix("https://merchant.example/return"))
+    }
+
+    func testParseIs3dWithoutURLOrTransactionIsInvalid() {
+        XCTAssertThrowsError(try makePaymentService().parse(ConfirmPaymentResponse(apiMap: [
+            "code": 201,
+            "data": ["is3d": 1],
+        ]))) { error in
+            XCTAssertEqual((error as? PaymentError)?.code, "PAYMENT_ERROR")
+        }
+    }
+
+    func testCryptoConfirmRequestsJSON() async throws {
+        let http = HTTPClient(execute: { @Sendable request in
+            XCTAssertEqual(request.value(forHTTPHeaderField: "Accept"), "application/json")
+            let response = HTTPURLResponse(
+                url: request.url ?? URL(string: "https://secure-stage.xmoney.com/payment-request")!,
+                statusCode: 200,
+                httpVersion: nil,
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            let body = Data(#"{"code":201,"data":{"transactionId":"9"}}"#.utf8)
+            return (body, response)
+        })
+        let service = PaymentService(http: http, env: PaymentEnvironment(publicKey: "pk_test_stub")!)
+        let response = try await service.confirmPayment(
+            fields: service.cryptoFields(orderPayload: "payload", orderChecksum: "checksum")
+        )
+        XCTAssertEqual(response.code, 201)
+    }
+
+    func testCryptoFieldsSendCryptoPaymentMethod() {
+        let fields = makePaymentService().cryptoFields(orderPayload: "payload", orderChecksum: "checksum")
+        XCTAssertEqual(fields["jsonRequest"], "payload")
+        XCTAssertEqual(fields["checksum"], "checksum")
+        XCTAssertEqual(fields["paymentMethod"], "crypto")
+        XCTAssertNil(fields["transactionType"])
+        XCTAssertNil(fields["transactionOption"])
+        XCTAssertNil(fields["cardNumber"])
+        XCTAssertNil(fields["cardId"])
+        XCTAssertNil(fields["digitalWalletType"])
     }
 
     private func makePaymentService() -> PaymentService {

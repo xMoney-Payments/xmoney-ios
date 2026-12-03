@@ -13,9 +13,9 @@ final class ApplePayThreeDSPresenter: ThreeDSPresenter {
         self.locale = locale
     }
 
-    func presentThreeDS(url: URL) async -> ThreeDSChallengeEnd {
+    func presentThreeDS(url: URL, isCrypto: Bool) async -> ThreeDSChallengeEnd {
         let (session, host): (ThreeDSSafariController, UIViewController?) = await MainActor.run {
-            let session = ThreeDSSafariController(locale: self.locale)
+            let session = ThreeDSSafariController(locale: self.locale, isCrypto: isCrypto)
             self.threeDSSession = session
             return (session, self.host)
         }

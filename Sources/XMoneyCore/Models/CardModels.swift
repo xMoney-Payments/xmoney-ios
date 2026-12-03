@@ -125,7 +125,7 @@ package struct OrderInput {
     package func toInfo() -> OrderPayloadInfo {
         OrderPayloadInfo(
             cardTransactionMode: cardTransactionMode,
-            isVerifyCard: cardTransactionMode == "verifyCard",
+            isVerifyCard: cardTransactionMode?.lowercased().filter(\.isLetter) == "verifycard",
             amount: order?.amount,
             currency: order?.currency,
             externalOrderId: order?.orderId,
@@ -152,6 +152,11 @@ package struct OrderPayloadInfo {
     package let currency: String?
     package let externalOrderId: String?
     package let isRecurring: Bool
+
+    /// `cardTransactionMode` is `authOnly` (compared on its letters only, like Android).
+    package var isAuthOnly: Bool {
+        cardTransactionMode?.lowercased().filter(\.isLetter) == "authonly"
+    }
 }
 
 package struct SavedCard: Equatable {

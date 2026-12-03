@@ -1,7 +1,16 @@
 import Foundation
 
+/// A 3DS or gateway redirect the shopper must complete. Parameters are already folded into `url`.
+package struct ThreeDSChallenge: Equatable, Sendable {
+    package let url: URL
+
+    package init(url: URL) {
+        self.url = url
+    }
+}
+
 package enum PaymentSubmissionResult {
-    case needs3DS(url: URL)
+    case needs3DS(ThreeDSChallenge)
     case redirect(url: URL)
     case transaction(id: String)
 }
@@ -11,6 +20,8 @@ package struct EngineResult {
         case complete
         case failed
         case canceled
+        /// Crypto transfer is on-chain and awaiting confirmation. The merchant polls for the final result.
+        case processing
     }
 
     package let status: Status
@@ -44,4 +55,7 @@ public enum PaymentResult: Equatable, Sendable {
     case complete(Transaction)
     case failed(PaymentError)
     case canceled
+    /// The shopper left a crypto payment that is already on-chain. The order is consumed.
+    /// Poll the transaction from your backend for the final result.
+    case processing(Transaction)
 }

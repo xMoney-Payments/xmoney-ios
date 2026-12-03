@@ -25,6 +25,16 @@ enum DemoCheckoutBackend {
         return nil
     }
 
+    /// Minor units as a major-unit decimal with at most two places, e.g. 1999 → "19.99".
+    static func majorUnits(_ amountMinor: Int64) -> String {
+        let negative = amountMinor < 0
+        let absolute = amountMinor.magnitude
+        let units = absolute / 100
+        let cents = absolute % 100
+        let body = cents == 0 ? "\(units)" : String(format: "%llu.%02llu", units, cents)
+        return negative ? "-" + body : body
+    }
+
     static func createPaymentIntent(
         amountMinor: Int64 = SAMPLE_AMOUNT_MINOR,
         currency: String = ExampleSecrets.currency,
@@ -34,9 +44,10 @@ enum DemoCheckoutBackend {
             throw DemoBackendError(message)
         }
 
-        let amount = Decimal(amountMinor) / 100
         let body: [String: Any] = [
-            "amount": NSDecimalNumber(decimal: amount).doubleValue,
+            // A Double becomes 19.990000000000002 in JSON. The gateway allows two
+            // decimal places and stage reports the rejection as an amount error.
+            "amount": Self.majorUnits(amountMinor),
             "currency": currency,
             "description": description,
             "publicKey": ExampleSecrets.publicKey,

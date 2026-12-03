@@ -6,6 +6,54 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-02
+
+### Breaking changes
+
+- The appearance type is now `PaymentConfig.Appearance` (it was `AppearanceConfig`). `colors`, `colorsLight`, `colorsDark`, `shapes`, `primaryButton`, `font.scale`, `options.style`, and `updateStyle` are removed.
+- `PaymentConfig.paymentMethods.crypto` and `PaymentConfig.customerDetails` are new configuration. `PaymentError` has a new `.customerDetailsInvalid(String)` case with code `CUSTOMER_DETAILS_INVALID`. `PaymentError.invalidCustomerDetails` is the static instance for the generic message. Add the case to any exhaustive `switch` over `PaymentError`. Match on the case or the code; `== .invalidCustomerDetails` does not cover every message.
+- Card, saved-card, and crypto Pay stay blocked until the details are valid when `customerDetails.card` is on.
+- New `PaymentResult.processing(Transaction)` case. Add it to any exhaustive `switch` over `PaymentResult`.
+
+### Migration
+
+- Move appearance to `PaymentConfig.Appearance`:
+  - `colors` / `colorsLight` / `colorsDark` become `brandColor`, `accentColor`, `backgroundColor`, `neutralTint`, and `overrides`, with `colorScheme` choosing light, dark, or system.
+  - `shapes` and `primaryButton` become `shape` (`corners`, `pillButtons`) and `borders.width`.
+  - `font.scale` is removed; set `typography.fontFamily` for a custom font.
+  - Replace `options.style` and `updateStyle(_:)` with `options.appearance` and `updateAppearance(_:)`.
+- An empty appearance is the built-in light and dark themes. Overrides are painted as sent; a debug build logs a contrast problem and does not change the color.
+- Handle `.customerDetailsInvalid`: match `error.code == "CUSTOMER_DETAILS_INVALID"` or the case. `PaymentError.invalidCustomerDetails` matches only the generic message. The order is not consumed, so the shopper can correct the details and pay again.
+- Handle `.processing(Transaction)`: the shopper's crypto transfer is on-chain and waiting for confirmation. The order is consumed. Do not offer a retry; poll the transaction from your backend (or wait for the webhook) for the final result.
+- To offer crypto, enable `paymentMethods.crypto` and handle the results described under "Crypto results" below.
+
+### Changed
+
+- Appearance is now `PaymentConfig.Appearance`: `brandColor`, `accentColor`, `backgroundColor`, `neutralTint`, `overrides`, `typography.fontFamily`, `borders.width`, `shape` (`corners`, `pillButtons`), and `colorScheme`. The methods container radius defaults to 24.
+- A request field that cannot be encoded fails before anything is sent and does not consume the order.
+
+### Added
+
+- `PaymentConfig.customerDetails` collects shopper details for card and Apple Pay. The field list comes from the account, or from `fields` when set, and is requested once more after a short pause if the first attempt fails. If it still cannot be loaded, no customer details are collected and payment proceeds. `defaultValues` prefills the card form. A new order rechecks an open details page. Card, saved-card, and crypto Pay stay blocked until the details are valid when `customerDetails.card` is on. A missing or invalid field fails with `.customerDetailsInvalid` and does not consume the order. Embedded `PaymentElement` shows the page in place and reports the new height through `onContentSizeChange`.
+- On the details page, text fields are length-limited (name 100, email 254, address, city, and postal code 255). The phone field accepts an international number from autofill or paste; the country picker follows the number and the field keeps the national digits. `UM`, `VA`, and `EH` use the plain calling code, and Italian, San Marino, and Vatican numbers keep their leading 0. Entered details are cleared after a completed or processing payment and when the sheet closes. Dismissing only the details page keeps the draft.
+- Apple Pay requests the contact fields that match `customerDetails`. Country codes are uppercased and phone numbers are normalized to E.164 when the country is known. Only missing required fields block the payment, and they are reported inside the Apple Pay sheet.
+- `PaymentConfig.paymentMethods.crypto`. Off unless enabled. Continue opens the hosted crypto page. See "Crypto results". A direct crypto confirm for an order that cannot take crypto is refused without consuming the order.
+- `PaymentResult.processing(Transaction)`. When a crypto payment is on-chain and waiting for confirmation, the SDK returns this instead of `.canceled` or a failure. The order is consumed.
+- `Transaction.cryptoTransactionStatus` (`TransactionCryptoStatus?`): `requiresPaymentMethod`, `requiresConfirmation`, `requiresAction`, `processing`, `succeeded`, `canceled`. `nil` when the API omits it or sends an unknown value.
+- `threeds.openWallet.*` copy: the crypto page asks "Open your wallet app?" instead of "Open your bank app?".
+
+### Crypto results
+
+- The hosted page keeps the shopper until the payment is final, which takes about 30 seconds to 5 minutes. The payment webhook is the source of truth for the result.
+- If the shopper closes the page, the SDK checks the payment (about 4 seconds after Close, 30 seconds after a wallet app took over). If `cryptoTransactionStatus` is `processing` or `succeeded` and the transaction is not final yet, the result is `.processing(Transaction)`; otherwise it is `canceled`. A `canceled` result can still settle later when the shopper had already started the transfer from their wallet. Confirm the order from your backend, not from the SDK result alone.
+- If waiting for the result times out or the status request fails while the transfer is `processing`, the result is `.processing` too, not a failure.
+- Crypto is offered only for purchase orders in auth-and-capture mode. Verify-card, recurring, and auth-only orders hide the option, because the backend rejects them. A direct crypto confirm for another order is refused without consuming the order.
+
+### Fixed
+
+- In dark mode, the remove-card prompt's "Keep it" button shows its label again.
+- The payment sheet re-themes its grabber, close button, back chevron, and saved-cards title when the appearance or Dynamic Type changes.
+
 ## [1.1.1] - 2026-11-18
 
 ### Fixed

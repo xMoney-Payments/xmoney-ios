@@ -10,6 +10,30 @@ final class OrderConsumptionTests: XCTestCase {
         XCTAssertTrue(OrderConsumption.shouldConsume(status: .failed, didAuthorize: true))
         XCTAssertFalse(OrderConsumption.shouldConsume(status: .canceled, didAuthorize: false))
         XCTAssertTrue(OrderConsumption.shouldConsume(status: .canceled, didAuthorize: true))
+        XCTAssertTrue(OrderConsumption.shouldConsume(status: .processing, didAuthorize: false))
+        XCTAssertTrue(OrderConsumption.shouldConsume(status: .processing, didAuthorize: true))
+    }
+
+    func testMerchantResultProcessing() {
+        let tx = Transaction(id: "tx-1", status: "in-progress", cryptoTransactionStatus: .processing)
+        let result = EngineResult(status: .processing, transaction: tx, errorCode: nil, errorMessage: nil)
+        switch OrderConsumption.merchantResult(result) {
+        case .processing(let mapped):
+            XCTAssertEqual(mapped.id, "tx-1")
+            XCTAssertEqual(mapped.cryptoTransactionStatus, .processing)
+        case .complete, .failed, .canceled:
+            XCTFail("expected processing")
+        }
+    }
+
+    func testMerchantResultProcessingMissingTransaction() {
+        let result = EngineResult(status: .processing, transaction: nil, errorCode: nil, errorMessage: nil)
+        switch OrderConsumption.merchantResult(result) {
+        case .failed(let error):
+            XCTAssertEqual(error.message, "Missing transaction")
+        case .complete, .canceled, .processing:
+            XCTFail("expected failed")
+        }
     }
 
     func testMerchantResultComplete() {
@@ -23,7 +47,7 @@ final class OrderConsumptionTests: XCTestCase {
         switch OrderConsumption.merchantResult(result) {
         case .complete(let mapped):
             XCTAssertEqual(mapped.id, "tx-1")
-        case .failed, .canceled:
+        case .failed, .canceled, .processing:
             XCTFail("expected complete")
         }
     }
@@ -39,7 +63,7 @@ final class OrderConsumptionTests: XCTestCase {
         case .failed(let error):
             XCTAssertEqual(error.code, "PAYMENT_ERROR")
             XCTAssertEqual(error.message, "Missing transaction")
-        case .complete, .canceled:
+        case .complete, .canceled, .processing:
             XCTFail("expected failed")
         }
     }
@@ -54,7 +78,7 @@ final class OrderConsumptionTests: XCTestCase {
         switch OrderConsumption.merchantResult(result) {
         case .failed(let error):
             XCTAssertEqual(error.message, PaymentError.genericPayment)
-        case .complete, .canceled:
+        case .complete, .canceled, .processing:
             XCTFail("expected failed")
         }
     }
@@ -69,7 +93,7 @@ final class OrderConsumptionTests: XCTestCase {
         switch OrderConsumption.merchantResult(result) {
         case .canceled:
             break
-        case .complete, .failed:
+        case .complete, .failed, .processing:
             XCTFail("expected canceled")
         }
     }
@@ -84,7 +108,7 @@ final class OrderConsumptionTests: XCTestCase {
         switch OrderConsumption.merchantResult(result) {
         case .canceled:
             break
-        case .complete, .failed:
+        case .complete, .failed, .processing:
             XCTFail("expected canceled")
         }
     }
