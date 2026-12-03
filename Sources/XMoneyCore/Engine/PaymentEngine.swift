@@ -18,9 +18,6 @@ package struct SheetState {
     package let nameCheckValidationEnabled: Bool
     /// Site `/config` returned `cryptoEnabled`. Combined with the merchant crypto flag before showing Pay with crypto.
     package let cryptoEnabled: Bool
-    /// The account's customer-detail fields could not be loaded and the merchant collects details for card payments.
-    /// Card, saved-card, and crypto Pay stay disabled. Apple Pay does not need the fields.
-    package let fieldsUnavailable: Bool
     package let customerDetailsVisibility: CustomerDetailsVisibility
     /// Resolved prefill. Applied to ``personalDetails`` on the main actor after load.
     package let customerDetailsDefaults: PersonalDetailsValues
@@ -35,7 +32,6 @@ package struct SheetState {
         applePayReady: Bool = false,
         nameCheckValidationEnabled: Bool = false,
         cryptoEnabled: Bool = false,
-        fieldsUnavailable: Bool = false,
         customerDetailsVisibility: CustomerDetailsVisibility = .inactive,
         customerDetailsDefaults: PersonalDetailsValues = PersonalDetailsValues(),
         personalDetails: PersonalDetailsProgress = PersonalDetailsProgress()
@@ -47,7 +43,6 @@ package struct SheetState {
         self.applePayReady = applePayReady
         self.nameCheckValidationEnabled = nameCheckValidationEnabled
         self.cryptoEnabled = cryptoEnabled
-        self.fieldsUnavailable = fieldsUnavailable
         self.customerDetailsVisibility = customerDetailsVisibility
         self.customerDetailsDefaults = customerDetailsDefaults
         self.personalDetails = personalDetails
@@ -56,7 +51,7 @@ package struct SheetState {
     /// Crypto is offered when the site enables it and the order is one the backend accepts for crypto.
     /// Verify-card, recurring, and auth-only orders are rejected, so the option is hidden for them.
     package var isCryptoAvailable: Bool {
-        Self.cryptoSupported(site: cryptoEnabled, orderInfo: orderInfo) && !fieldsUnavailable
+        Self.cryptoSupported(site: cryptoEnabled, orderInfo: orderInfo)
     }
 
     package static func cryptoSupported(site cryptoEnabled: Bool, orderInfo: OrderPayloadInfo) -> Bool {
@@ -72,7 +67,6 @@ package struct SheetState {
             applePayReady: applePayReady,
             nameCheckValidationEnabled: nameCheckValidationEnabled,
             cryptoEnabled: cryptoEnabled,
-            fieldsUnavailable: fieldsUnavailable,
             customerDetailsVisibility: customerDetailsVisibility,
             customerDetailsDefaults: customerDetailsDefaults,
             personalDetails: personalDetails
@@ -88,7 +82,6 @@ package struct SheetState {
             applePayReady: applePayReady,
             nameCheckValidationEnabled: nameCheckValidationEnabled,
             cryptoEnabled: cryptoEnabled,
-            fieldsUnavailable: fieldsUnavailable,
             customerDetailsVisibility: customerDetailsVisibility,
             customerDetailsDefaults: customerDetailsDefaults,
             personalDetails: progress
@@ -116,7 +109,6 @@ package final class PaymentEngine {
     private var sessionToken: String = ""
     private var nameCheckValidationEnabled: Bool = false
     private var cryptoEnabled: Bool = false
-    private var fieldsUnavailable: Bool = false
     private var cachedWalletParams: [String: WalletParams] = [:]
     package var customerDetailsVisibility: CustomerDetailsVisibility = .inactive
 
@@ -170,7 +162,6 @@ package final class PaymentEngine {
         var savedCards: [SavedCard] = []
         var applePayParams: WalletParams?
         var customerFields: [String] = []
-        var fieldsFetchFailed = false
         await withTaskGroup(of: LoadPart.self) { group in
             group.addTask {
                 do {
@@ -216,17 +207,20 @@ package final class PaymentEngine {
                 case .savedCards(let list): savedCards = list
                 case .applePayParams(let params): applePayParams = params
                 case .customerFields(let result):
-                    customerFields = result.fields
-                    fieldsFetchFailed = result.unavailable
+                    // A failed fetch is treated as an empty list: nothing is collected and payment still proceeds.
+                    if result.unavailable {
+                        customerFields = []
+                        Self.logger.debug(
+                            "[customer-details] /inline-checkout/fields is unavailable. Collecting no customer details."
+                        )
+                    } else {
+                        customerFields = result.fields
+                    }
                 }
             }
         }
-        // Apple Pay does not need the fields, so a failed fetch still loads the sheet. Card, saved-card, and
-        // crypto Pay stay disabled because the required details cannot be collected.
-        let blocksCardPayments = fieldsFetchFailed && configuration.customerDetails.card
         nameCheckValidationEnabled = siteConfig.nameCheckValidationEnabled
         cryptoEnabled = siteConfig.cryptoEnabled
-        self.fieldsUnavailable = blocksCardPayments
         #if DEBUG
         if configuration.paymentMethods.crypto.enabled, !siteConfig.cryptoEnabled {
             Self.paymentLogger.error(
@@ -256,7 +250,6 @@ package final class PaymentEngine {
             applePayReady: applePayReady,
             nameCheckValidationEnabled: nameCheckValidationEnabled,
             cryptoEnabled: cryptoEnabled,
-            fieldsUnavailable: blocksCardPayments,
             customerDetailsVisibility: visibility,
             customerDetailsDefaults: defaults
         )
@@ -342,8 +335,7 @@ package final class PaymentEngine {
     ) async throws -> EngineResult {
         let orderInfo = OrderPayloadDecoder.info(from: intent.orderPayload)
         guard configuration.paymentMethods.crypto.enabled,
-              SheetState.cryptoSupported(site: cryptoEnabled, orderInfo: orderInfo),
-              !fieldsUnavailable else {
+              SheetState.cryptoSupported(site: cryptoEnabled, orderInfo: orderInfo) else {
             throw PaymentError.payment(PaymentError.cryptoNotEnabled)
         }
         try requireCustomerDetails(customerDetails)
@@ -379,8 +371,6 @@ package final class PaymentEngine {
 
     private func requireCustomerDetails(_ details: CustomerDetails?) throws {
         guard configuration.customerDetails.card else { return }
-        // The account's field list could not be loaded, so what to collect is unknown. Nothing is sent.
-        if fieldsUnavailable { throw PaymentError.customerDetailsInvalid("Customer details are unavailable") }
         guard customerDetailsVisibility.isActive else { return }
         guard let details else { throw PaymentError.invalidCustomerDetails }
         let visibility = customerDetailsVisibility

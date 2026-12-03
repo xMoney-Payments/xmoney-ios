@@ -75,16 +75,6 @@ package final class PaymentFormView: UIView {
     private var submitNotice: String?
     private var noticeRow: ErrorRowView?
 
-    private var inlineNotice: String? {
-        if state.fieldsUnavailable {
-            return Strings.text("sheet.fieldsUnavailable", locale: config.options.locale)
-        }
-        return submitNotice
-    }
-
-    /// Card, saved-card, and crypto Pay need the account's customer-detail fields. Apple Pay does not.
-    private var blocksNonWalletPay: Bool { state.fieldsUnavailable }
-
     private var theme: CheckoutTheme {
         CheckoutTheme.resolve(
             config: config,
@@ -200,7 +190,7 @@ package final class PaymentFormView: UIView {
         !isProcessing && !isUpdatingOrder && !isOrderConsumed
     }
 
-    private var payEnabled: Bool { interactionEnabled && !blocksNonWalletPay }
+    private var payEnabled: Bool { interactionEnabled }
 
     private func syncInteractionEnabled() {
         isUserInteractionEnabled = interactionEnabled
@@ -477,21 +467,15 @@ package final class PaymentFormView: UIView {
             walletButton = applePayButton
             contentStack.addArrangedSubview(applePayButton)
             contentStack.setCustomSpacing(24, after: applePayButton)
-            if !blocksNonWalletPay {
-                let divider = OrDividerView(theme: t, label: Strings.text("sheet.or", locale: config.options.locale))
-                orDivider = divider
-                contentStack.addArrangedSubview(divider)
-            }
+            let divider = OrDividerView(theme: t, label: Strings.text("sheet.or", locale: config.options.locale))
+            orDivider = divider
+            contentStack.addArrangedSubview(divider)
         }
 
-        if let message = inlineNotice {
+        if let message = submitNotice {
             let row = ErrorRowView(message: message, theme: t, topInset: 0, leadingInset: 0, messageSize: 14)
             noticeRow = row
             contentStack.addArrangedSubview(row)
-        }
-        if blocksNonWalletPay {
-            updatePayButtonAppearance()
-            return
         }
 
         if collectsPersonalDetails {
@@ -856,7 +840,7 @@ package final class PaymentFormView: UIView {
     }
 
     @objc private func payTapped() {
-        guard !isProcessing, !isOrderConsumed, isUserInteractionEnabled, !blocksNonWalletPay else { return }
+        guard !isProcessing, !isOrderConsumed, isUserInteractionEnabled else { return }
         if isEditingSavedCards {
             exitSavedCardEditing()
             return

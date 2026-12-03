@@ -6,7 +6,7 @@ import OSLog
 struct InlineCheckoutFieldsService {
     let http: HTTPClient
     let env: PaymentEnvironment
-    /// Pause before the single retry. A short blip should not disable card payments for the whole session.
+    /// Pause before the single retry. A short blip should not skip customer details for the whole session.
     let retryDelayNanoseconds: UInt64
 
     init(http: HTTPClient, env: PaymentEnvironment, retryDelayNanoseconds: UInt64 = 400_000_000) {

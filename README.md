@@ -53,8 +53,7 @@ Put only a **publishable** `publicKey` (`pk_test_…` / `pk_live_…`) in the ap
 1.2.0 changes the public API. The migration steps are in [CHANGELOG.md](CHANGELOG.md).
 
 - `PaymentConfig.Appearance` replaces `AppearanceConfig`. `colors`, `shapes`, `primaryButton`, `font.scale`, `options.style`, and `updateStyle` are removed.
-- `PaymentResult` has a new `.processing(Transaction)` case, and `PaymentError` has `.customerDetailsInvalid` (`CUSTOMER_DETAILS_INVALID`). Add both to exhaustive `switch` statements.
-- The save-card checkbox starts unchecked. Nothing is saved unless the shopper ticks it.
+- `PaymentResult` has a new `.processing(Transaction)` case. `PaymentError` has a new `.customerDetailsInvalid(String)` case (`CUSTOMER_DETAILS_INVALID`). `PaymentError.invalidCustomerDetails` is the static instance for the generic message; `== .invalidCustomerDetails` does not cover every message. Add the result case and the error case to exhaustive `switch` statements.
 
 ## Checkout flow
 
@@ -405,7 +404,7 @@ Pay uses current field validity. Cardholder name is always collected.
 
 ## Customer details
 
-`customerDetails` asks the shopper for the fields your account requires. Pass `fields` to replace that list; a flag left off is not collected. If the account list cannot be loaded and `customerDetails.card` is on, the request is retried once; if it still fails, the sheet loads with Apple Pay available, card, saved-card, and crypto Pay disabled, and an inline message explains why. `defaultValues` prefills the card form. Blank text and values that are not in the country, region, or phone lists are ignored. Apple Pay does not use them.
+`customerDetails` asks the shopper for the fields your account requires. Pass `fields` to replace that list; a flag left off is not collected. The list is requested once more after a short pause if the first attempt fails. If it still cannot be loaded, no customer details are collected and payment proceeds. `defaultValues` prefills the card form. Blank text and values that are not in the country, region, or phone lists are ignored. Apple Pay does not use them.
 
 ```swift
 PaymentConfig(
@@ -419,7 +418,7 @@ PaymentConfig(
 )
 ```
 
-Card, saved-card, and crypto Pay stay blocked until those fields are valid when `customerDetails.card` is on. If details still fail validation at submit, the payment fails with `CUSTOMER_DETAILS_INVALID` (`PaymentError.customerDetailsInvalid`) and the order is not consumed. Payment Sheet does not report this failure to you: it stays open and shows the message. A phone number pasted or autofilled with a `+` sets the country picker and keeps the national digits. Apple Pay contacts are only checked for missing required fields; a missing field is shown inside the Apple Pay sheet. An embedded `PaymentElement` shows the page in place and reports the new height through `onContentSizeChange`. Apple Pay requests the matching contact fields and sends them with the payment.
+Card, saved-card, and crypto Pay stay blocked until those fields are valid when `customerDetails.card` is on. If details still fail validation at submit, the payment fails with `.customerDetailsInvalid` (`CUSTOMER_DETAILS_INVALID`). `PaymentError.invalidCustomerDetails` is that error's generic message. The order is not consumed. Payment Sheet does not report this failure to you: it stays open and shows the message. A phone number pasted or autofilled with a `+` sets the country picker and keeps the national digits. Apple Pay contacts are only checked for missing required fields; a missing field is shown inside the Apple Pay sheet. An embedded `PaymentElement` shows the page in place and reports the new height through `onContentSizeChange`. Apple Pay requests the matching contact fields and sends them with the payment.
 
 ## Card holder verification
 

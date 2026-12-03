@@ -76,16 +76,19 @@ final class CustomerDetailsEngineTests: XCTestCase {
         XCTAssertFalse(state.customerDetailsVisibility.isActive)
     }
 
-    func testFieldsFailureLoadsWithCardPaymentsBlockedAndIsIgnoredWhenCardIsOff() async throws {
-        let blocked = try makeSession(card: true, fields: nil, fieldsStatus: 500)
-        let blockedState = try await blocked.bind(intent: intent)
-        XCTAssertTrue(blockedState.fieldsUnavailable)
-        XCTAssertFalse(blockedState.isCryptoAvailable)
-        XCTAssertFalse(blockedState.customerDetailsVisibility.isActive)
+    func testFieldsFailureCollectsNothingAndLeavesCryptoAvailable() async throws {
+        let failed = try makeSession(card: true, fields: nil, handler: { request in
+            if request.url?.path.contains("/config") == true {
+                return (200, json(["cryptoEnabled": true]))
+            }
+            return stub(request, fieldsStatus: 500)
+        })
+        let failedState = try await failed.bind(intent: intent)
+        XCTAssertTrue(failedState.isCryptoAvailable)
+        XCTAssertFalse(failedState.customerDetailsVisibility.isActive)
 
         let open = try makeSession(card: false, fields: nil, fieldsStatus: 500)
         let state = try await open.bind(intent: intent)
-        XCTAssertFalse(state.fieldsUnavailable)
         XCTAssertFalse(state.customerDetailsVisibility.isActive)
     }
 
@@ -96,7 +99,7 @@ final class CustomerDetailsEngineTests: XCTestCase {
             return stub(request, fieldsStatus: 500)
         })
         let state = try await session.bind(intent: intent)
-        XCTAssertTrue(state.fieldsUnavailable)
+        XCTAssertFalse(state.customerDetailsVisibility.isActive)
         XCTAssertEqual(counter.value, 2)
     }
 
@@ -109,20 +112,35 @@ final class CustomerDetailsEngineTests: XCTestCase {
             return stub(request, fieldsStatus: 200)
         })
         let state = try await session.bind(intent: intent)
-        XCTAssertFalse(state.fieldsUnavailable)
         XCTAssertTrue(state.customerDetailsVisibility.showEmail)
     }
 
-    func testCardSubmitIsRejectedWithoutConsumingWhenFieldsAreUnavailable() async throws {
+    func testCardSubmitProceedsWithoutCustomerDetailsWhenFieldsAreUnavailable() async throws {
+        let confirmBody = RequestBody()
+        let http = HTTPClient(execute: { @Sendable request in
+            if request.url?.path.contains("payment-request") == true {
+                confirmBody.set(request.httpBody)
+            }
+            let (status, data) = stub(request, fieldsStatus: 500, paymentAccepted: true)
+            let response = HTTPURLResponse(
+                url: request.url ?? URL(string: "https://invalid.local")!,
+                statusCode: status,
+                httpVersion: nil,
+                headerFields: ["Content-Type": "application/json"]
+            )!
+            return (data, response)
+        })
         var config = PaymentConfig(publicKey: "pk_test_stub")
         config.customerDetails.card = true
-        config.paymentMethods.crypto.enabled = true
-        let session = try PaymentSession(configuration: config, intent: intent, http: failingFieldsHTTP())
-        _ = try await session.bind(intent: intent)
+        let session = try PaymentSession(configuration: config, intent: intent, http: http)
+        let state = try await session.bind(intent: intent)
+        XCTAssertFalse(state.customerDetailsVisibility.isActive)
 
         let cardResult = await session.submitNewCard(card, presenter: Presenter(), customerDetails: nil)
-        XCTAssertEqual(cardResult.status, .failed)
-        XCTAssertFalse(session.isOrderConsumed)
+        XCTAssertEqual(cardResult.status, .complete)
+        let body = String(data: confirmBody.value, encoding: .utf8) ?? ""
+        XCTAssertFalse(body.contains("customerDetails"))
+        XCTAssertTrue(body.contains("name=\"cardNumber\""))
     }
 
     func testLocalValidationFailureDoesNotConsumeTheOrder() async throws {
@@ -192,19 +210,6 @@ final class CustomerDetailsEngineTests: XCTestCase {
         return try PaymentSession(configuration: config, intent: intent, http: http)
     }
 
-    private func failingFieldsHTTP() -> HTTPClient {
-        HTTPClient(execute: { @Sendable request in
-            let (status, data) = stub(request, fieldsStatus: 500)
-            let response = HTTPURLResponse(
-                url: request.url ?? URL(string: "https://invalid.local")!,
-                statusCode: status,
-                httpVersion: nil,
-                headerFields: ["Content-Type": "application/json"]
-            )!
-            return (data, response)
-        })
-    }
-
     private let intent = PaymentIntent(orderPayload: OrderPayload("e30="), orderChecksum: OrderChecksum("cs"))
     private let card = CardInput(number: "4242424242424242", expiryMonth: "12", expiryYear: "30", cvv: "123")
 }
@@ -233,17 +238,38 @@ private final class Presenter: ThreeDSPresenter {
     func dismissThreeDS() {}
 }
 
-private func stub(_ request: URLRequest, fieldsStatus: Int) -> (Int, Data) {
+private func stub(_ request: URLRequest, fieldsStatus: Int, paymentAccepted: Bool = false) -> (Int, Data) {
     let path = request.url?.path ?? ""
     if path.contains("session-token") { return (200, json(["token": "sess-1"])) }
     if path.contains("inline-checkout/fields") {
         if fieldsStatus != 200 { return (fieldsStatus, json(["message": "no"])) }
         return (200, json(["data": ["email"]]))
     }
+    if path.contains("payment-request") {
+        return (200, json(["code": 201, "data": ["transactionId": "tx-1"]]))
+    }
     if path.contains("transaction") {
-        return (200, json(["data": ["id": "tx-1", "status": "complete", "responseStatus": "complete-ok"]]))
+        let status = paymentAccepted ? "complete-ok" : "complete"
+        return (200, json(["transactionId": "tx-1", "transactionStatus": status]))
     }
     return (200, json([:]))
+}
+
+private final class RequestBody: @unchecked Sendable {
+    private let lock = NSLock()
+    private var data = Data()
+
+    func set(_ body: Data?) {
+        lock.lock()
+        defer { lock.unlock() }
+        data = body ?? Data()
+    }
+
+    var value: Data {
+        lock.lock()
+        defer { lock.unlock() }
+        return data
+    }
 }
 
 private func json(_ value: [String: Any]) -> Data {

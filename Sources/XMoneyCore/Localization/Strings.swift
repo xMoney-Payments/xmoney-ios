@@ -145,7 +145,6 @@ package enum Strings {
         "threeds.openBankApp.open": "Open",
         "threeds.openWallet.title": "Open your wallet app?",
         "threeds.openWallet.message": "Your crypto payment wants to continue in your wallet app.",
-        "sheet.fieldsUnavailable": "Card and crypto payments are temporarily unavailable. Please try again later.",
     ]
 
     private static let el: [String: String] = [
@@ -224,7 +223,6 @@ package enum Strings {
         "threeds.openBankApp.open": "Άνοιγμα",
         "threeds.openWallet.title": "Άνοιγμα της εφαρμογής πορτοφολιού;",
         "threeds.openWallet.message": "Η πληρωμή με κρυπτονομίσματα θέλει να συνεχίσει στην εφαρμογή του πορτοφολιού σας.",
-        "sheet.fieldsUnavailable": "Οι πληρωμές με κάρτα και κρυπτονομίσματα δεν είναι προσωρινά διαθέσιμες. Δοκιμάστε ξανά αργότερα.",
     ]
 
     private static let ro: [String: String] = [
@@ -303,7 +301,6 @@ package enum Strings {
         "threeds.openBankApp.open": "Deschide",
         "threeds.openWallet.title": "Deschideți aplicația portofelului?",
         "threeds.openWallet.message": "Plata cu criptomonede dorește să continue în aplicația portofelului dvs.",
-        "sheet.fieldsUnavailable": "Plata cu cardul și cu criptomonede nu este disponibilă momentan. Încercați din nou mai târziu.",
     ]
 
     private static let bg: [String: String] = [
@@ -382,7 +379,6 @@ package enum Strings {
         "threeds.openBankApp.open": "Отвори",
         "threeds.openWallet.title": "Да се отвори ли приложението на портфейла?",
         "threeds.openWallet.message": "Плащането с криптовалута иска да продължи в приложението на портфейла ви.",
-        "sheet.fieldsUnavailable": "Плащането с карта и криптовалута временно не е налично. Опитайте отново по-късно.",
     ]
 
     private static let hu: [String: String] = [
@@ -461,7 +457,6 @@ package enum Strings {
         "threeds.openBankApp.open": "Megnyitás",
         "threeds.openWallet.title": "Megnyitja a tárca alkalmazást?",
         "threeds.openWallet.message": "A kriptofizetés a tárca alkalmazásában szeretné folytatni.",
-        "sheet.fieldsUnavailable": "A kártyás és a kriptofizetés átmenetileg nem érhető el. Próbálja újra később.",
     ]
 
     private static let pl: [String: String] = [
@@ -540,6 +535,5 @@ package enum Strings {
         "threeds.openBankApp.open": "Otwórz",
         "threeds.openWallet.title": "Otworzyć aplikację portfela?",
         "threeds.openWallet.message": "Płatność kryptowalutą chce kontynuować w aplikacji Twojego portfela.",
-        "sheet.fieldsUnavailable": "Płatność kartą i kryptowalutą jest chwilowo niedostępna. Spróbuj ponownie później.",
     ]
 }

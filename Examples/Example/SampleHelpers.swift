@@ -76,10 +76,27 @@ func isCancellation(_ error: Error) -> Bool {
     return ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled
 }
 
-/// Complete/Failed/Processing always consume. Canceled consumes only after pay started (e.g. 3DS).
+/// The SDK refused before sending anything (invalid details, crypto not allowed, a field that cannot be encoded).
+func isLocalRefusal(_ result: PaymentResult) -> Bool {
+    guard case let .failed(error) = result else { return false }
+    switch error {
+    case .customerDetailsInvalid:
+        return true
+    case let .payment(message):
+        return message == PaymentError.cryptoNotEnabled
+    case let .network(message):
+        return message.hasPrefix("Invalid multipart field")
+    default:
+        return false
+    }
+}
+
+/// Complete/Processing always consume, and so does Failed unless it is a local refusal.
+/// Canceled consumes only after pay started (e.g. 3DS). With an embedded controller, read `isOrderConsumed`.
 func orderConsumed(_ result: PaymentResult, didProcess: Bool) -> Bool {
     switch result {
-    case .complete, .failed, .processing: return true
+    case .complete, .processing: return true
+    case .failed: return !isLocalRefusal(result)
     case .canceled: return didProcess
     }
 }
