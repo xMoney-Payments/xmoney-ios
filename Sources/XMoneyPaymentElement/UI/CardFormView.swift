@@ -6,6 +6,7 @@ import XMoneyCore
 package final class CardFormView: UIView, UITextFieldDelegate {
     package struct Configuration {
         package let showSaveOptIn: Bool
+        package let saveCardPolicy: SaveCardPolicy
         package let showCardDetailsCaption: Bool
         package let validationMode: PaymentConfig.ValidationMode
         package let locale: String
@@ -15,12 +16,14 @@ package final class CardFormView: UIView, UITextFieldDelegate {
 
         package init(
             showSaveOptIn: Bool,
+            saveCardPolicy: SaveCardPolicy = .optional,
             showCardDetailsCaption: Bool = false,
             validationMode: PaymentConfig.ValidationMode = .onTouched,
             locale: String = "en-US",
             grouping: PaymentConfig.CardGrouping = .condensed
         ) {
             self.showSaveOptIn = showSaveOptIn
+            self.saveCardPolicy = saveCardPolicy
             self.showCardDetailsCaption = showCardDetailsCaption
             self.validationMode = validationMode
             self.locale = locale
@@ -90,7 +93,7 @@ package final class CardFormView: UIView, UITextFieldDelegate {
             expiryYear: year,
             cvv: fields[.cvv]?.field.text ?? "",
             holderName: fields[.holder]?.field.text,
-            saveCard: config.showSaveOptIn && (saveCheckbox?.isChecked ?? false)
+            saveCard: resolvedSaveCard
         )
     }
 
@@ -141,6 +144,88 @@ package final class CardFormView: UIView, UITextFieldDelegate {
         validateAll().isEmpty
     }
 
+    package var isReady: Bool {
+        let input = currentInput
+        let digits = CardFieldValidators.normalizeDigits(input.number)
+        let expDigits = CardFieldValidators.normalizeDigits(
+            (fields[.expiry]?.field.text ?? "").replacingOccurrences(of: " / ", with: "")
+        )
+        let cvcDigits = CardFieldValidators.normalizeDigits(input.cvv)
+        let holderOk = !(input.holderName?.trimmingCharacters(in: .whitespaces).isEmpty ?? true)
+        return digits.count == 16 && expDigits.count >= 4 && cvcDigits.count >= 3 && holderOk
+    }
+
+    private var resolvedSaveCard: Bool {
+        switch config.saveCardPolicy {
+        case .force:
+            return true
+        case .not:
+            return false
+        case .optional:
+            return config.showSaveOptIn && (saveCheckbox?.isChecked ?? false)
+        }
+    }
+
+    private func makeForceSaveNotice() -> UIView {
+        let icon = InfoCircleIconView()
+        icon.iconColor = theme.primaryText
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            icon.widthAnchor.constraint(equalToConstant: 16),
+            icon.heightAnchor.constraint(equalToConstant: 16),
+        ])
+
+        let title = UILabel()
+        theme.style(
+            title,
+            text: Strings.text("elements.savedCardNoticeTitle", locale: config.locale),
+            size: 14,
+            weight: .bold,
+            color: theme.primaryText,
+            multiline: true
+        )
+
+        let body = UILabel()
+        theme.style(
+            body,
+            text: Strings.text("elements.savedCardNoticeBody", locale: config.locale),
+            size: 14,
+            weight: .regular,
+            color: theme.secondaryText,
+            multiline: true
+        )
+
+        let copy = UIStackView(arrangedSubviews: [title, body])
+        copy.axis = .vertical
+        copy.spacing = 4
+        copy.alignment = .fill
+
+        let row = UIStackView(arrangedSubviews: [icon, copy])
+        row.axis = .horizontal
+        row.alignment = .top
+        row.spacing = 12
+        row.translatesAutoresizingMaskIntoConstraints = false
+
+        let wrap = UIView()
+        wrap.addSubview(row)
+        NSLayoutConstraint.activate([
+            row.topAnchor.constraint(equalTo: wrap.topAnchor, constant: 18),
+            row.leadingAnchor.constraint(equalTo: wrap.leadingAnchor, constant: 2),
+            row.trailingAnchor.constraint(equalTo: wrap.trailingAnchor, constant: -2),
+            row.bottomAnchor.constraint(equalTo: wrap.bottomAnchor, constant: -12),
+        ])
+        for view in [wrap, row, copy, title, body] {
+            view.setContentCompressionResistancePriority(.required, for: .vertical)
+            view.setContentHuggingPriority(.required, for: .vertical)
+        }
+        wrap.isAccessibilityElement = true
+        wrap.accessibilityLabel = [
+            Strings.text("elements.savedCardNoticeTitle", locale: config.locale),
+            Strings.text("elements.savedCardNoticeBody", locale: config.locale),
+        ].joined(separator: ". ")
+        return wrap
+    }
+
     private func setup() {
         outerStack.axis = .vertical
         outerStack.spacing = 8
@@ -185,11 +270,18 @@ package final class CardFormView: UIView, UITextFieldDelegate {
         if !config.isSpaced {
             errorsStack.axis = .vertical
             errorsStack.spacing = 8
+            errorsStack.isHidden = true
             outerStack.setCustomSpacing(0, after: container)
             outerStack.addArrangedSubview(errorsStack)
+            if config.saveCardPolicy == .force {
+                outerStack.setCustomSpacing(0, after: container)
+                outerStack.setCustomSpacing(0, after: errorsStack)
+            }
         }
 
-        if config.showSaveOptIn {
+        if config.saveCardPolicy == .force && !config.isSpaced {
+            outerStack.addArrangedSubview(makeForceSaveNotice())
+        } else if config.showSaveOptIn && config.saveCardPolicy == .optional {
             if let last = outerStack.arrangedSubviews.last {
                 outerStack.setCustomSpacing(0, after: last)
             }
@@ -289,7 +381,7 @@ package final class CardFormView: UIView, UITextFieldDelegate {
 
         let expCvvRow = UIStackView()
         expCvvRow.axis = .horizontal
-        expCvvRow.spacing = 12
+        expCvvRow.spacing = 0
         expCvvRow.distribution = .fillEqually
         expCvvRow.addArrangedSubview(makeSpacedLabeledField(
             field: .expiry,
@@ -302,6 +394,10 @@ package final class CardFormView: UIView, UITextFieldDelegate {
             content: makeStandaloneCvvRow()
         ))
         spaced.addArrangedSubview(expCvvRow)
+        if config.saveCardPolicy == .force {
+            spaced.setCustomSpacing(0, after: expCvvRow)
+            spaced.addArrangedSubview(makeForceSaveNotice())
+        }
     }
 
     private func makeSpacedLabeledField(field: Field, titleKey: String, content: UIView) -> UIView {
@@ -709,6 +805,7 @@ package final class CardFormView: UIView, UITextFieldDelegate {
             )
             errorsStack.addArrangedSubview(row)
         }
+        errorsStack.isHidden = errorsStack.arrangedSubviews.isEmpty
     }
 
     private func shouldShowError(for field: Field) -> Bool {
@@ -766,5 +863,36 @@ package final class CardFormView: UIView, UITextFieldDelegate {
         let digits = CardFieldValidators.normalizeDigits(text)
         guard digits.count >= 2 else { return (digits, "") }
         return (String(digits.prefix(2)), String(digits.dropFirst(2).prefix(2)))
+    }
+}
+
+/// Even-odd info circle. The "i" is a hole so the surface behind the icon shows through.
+private final class InfoCircleIconView: UIView {
+    var iconColor: UIColor = .label { didSet { setNeedsDisplay() } }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+        contentMode = .redraw
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func draw(_ rect: CGRect) {
+        let scale = min(bounds.width, bounds.height) / 16
+        guard scale > 0 else { return }
+
+        let path = UIBezierPath()
+        path.append(UIBezierPath(ovalIn: CGRect(x: scale, y: scale, width: 14 * scale, height: 14 * scale)))
+        path.append(UIBezierPath(ovalIn: CGRect(x: 7 * scale, y: 3.75 * scale, width: 2 * scale, height: 2 * scale)))
+        path.append(UIBezierPath(
+            roundedRect: CGRect(x: 7.25 * scale, y: 7.25 * scale, width: 1.5 * scale, height: 4 * scale),
+            cornerRadius: 0.75 * scale
+        ))
+        path.usesEvenOddFillRule = true
+        iconColor.setFill()
+        path.fill()
     }
 }
