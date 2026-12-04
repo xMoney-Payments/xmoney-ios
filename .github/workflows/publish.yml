@@ -1,8 +1,10 @@
 # Manual publish for https://github.com/xMoney-Payments/xmoney-ios
 # Actions → Publish → Run workflow → enter version (e.g. 0.0.1).
 #
+# Distributed via Swift Package Manager (git tag). CocoaPods Trunk is read-only
+# since 2026-12-02 and no longer accepts new versions.
+#
 # Secrets:
-#   COCOAPODS_TRUNK_TOKEN  — required for pod trunk push
 #   RELEASE_GITHUB_TOKEN   — optional PAT (contents: write). Use if GITHUB_TOKEN
 #                            gets HTTP 403 creating the release.
 #
@@ -59,14 +61,8 @@ jobs:
           chmod +x scripts/xcode-ios-test.sh
           scripts/xcode-ios-test.sh
 
-      - name: Lint podspec
-        run: |
-          gem install cocoapods
-          # lib lint uses the checkout; trunk push lints the git tag from s.source.
-          pod lib lint XMoneyPaymentSheet.podspec --allow-warnings
-
-      # pod trunk push clones s.source's tag, not this checkout. A leftover 0.0.1
-      # from a failed publish would keep validating the old sources.
+      # SPM resolves releases from the git tag. A leftover tag from a failed
+      # publish would otherwise keep serving the old sources.
       - name: Point version tag at this commit
         run: |
           VERSION="${{ steps.version.outputs.version }}"
@@ -97,40 +93,4 @@ jobs:
             echo "GitHub release failed (attempt $i), retrying..."
             sleep $((i * 5))
           done
-          exit 1
-
-      - name: Publish CocoaPods
-        env:
-          COCOAPODS_TRUNK_TOKEN: ${{ secrets.COCOAPODS_TRUNK_TOKEN }}
-        run: |
-          VERSION="${{ steps.version.outputs.version }}"
-          POD_NAME="XMoneyPaymentSheet"
-
-          trunk_has_version() {
-            curl -fsS "https://trunk.cocoapods.org/api/v1/pods/${POD_NAME}" \
-              | grep -qE '"name"[[:space:]]*:[[:space:]]*"'"${VERSION}"'"'
-          }
-
-          set +e
-          push_output=$(pod trunk push XMoneyPaymentSheet.podspec --allow-warnings 2>&1)
-          push_status=$?
-          set -e
-          echo "$push_output"
-
-          if [ "$push_status" -eq 0 ]; then
-            exit 0
-          fi
-
-          # Trunk accepts the spec before post-publish GitHub verification finishes.
-          # A client-side timeout (or duplicate-entry on retry) can exit non-zero even
-          # though the version is live — trust Trunk, not only the CLI exit code.
-          for i in 1 2 3 4 5; do
-            if trunk_has_version; then
-              echo "::notice title=CocoaPods::${POD_NAME} ${VERSION} is on Trunk — push landed despite client error."
-              exit 0
-            fi
-            echo "Waiting for Trunk to list ${VERSION} (attempt ${i})..."
-            sleep 5
-          done
-
           exit 1
