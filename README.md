@@ -38,10 +38,12 @@ Link `XMoneyPaymentSheet` for the drop-in (includes Element + Apple Pay). Or pic
 
 ### CocoaPods
 
+CocoaPods Trunk stopped accepting new versions on December 2, 2026, so releases after 1.1.1 are not on Trunk. Point the pod at the git tag instead:
+
 ```ruby
-pod 'XMoneyPaymentSheet' # default subspec: PaymentSheet
-# pod 'XMoneyPaymentSheet', :subspecs => ['PaymentElement']
-# pod 'XMoneyPaymentSheet', :subspecs => ['ApplePay']
+pod 'XMoneyPaymentSheet', :git => 'https://github.com/xMoney-Payments/xmoney-ios.git', :tag => '1.2.0' # default subspec: PaymentSheet
+# pod 'XMoneyPaymentSheet/PaymentElement', :git => 'https://github.com/xMoney-Payments/xmoney-ios.git', :tag => '1.2.0'
+# pod 'XMoneyPaymentSheet/ApplePay', :git => 'https://github.com/xMoney-Payments/xmoney-ios.git', :tag => '1.2.0'
 ```
 
 CocoaPods compiles every subspec into one module. Always `import XMoneyPaymentSheet`.
